@@ -172,4 +172,25 @@ public final class Connection {
     public void close() {
         this.state = ConnectionState.CLOSED;
     }
+
+    /**
+     * Creates an immutable, thread-safe snapshot of this connection's current state.
+     *
+     * <p><b>Thread-Safety Invariant:</b>
+     * Because {@link Connection} fields are non-volatile and mutable without synchronization to
+     * maximize single-worker processing throughput, {@code snapshot()} is guaranteed to produce
+     * a fully consistent view <i>only</i> when invoked by the owning worker thread itself or when
+     * the owning worker thread is quiescent or terminated (e.g., during worker-local batching,
+     * pipeline drain, or post-processing reporting).</p>
+     *
+     * <p>Cross-thread readers must obtain {@link ConnectionSnapshot} instances published by the
+     * owning worker or via {@link packetanalyzer.dpi.FlowRegistry#getAllSnapshots()} /
+     * {@link packetanalyzer.dpi.FlowRegistry#forEachSnapshot(java.util.function.Consumer)}
+     * rather than invoking {@code snapshot()} concurrently across active worker thread boundaries.</p>
+     *
+     * @return Immutable {@link ConnectionSnapshot}
+     */
+    public ConnectionSnapshot snapshot() {
+        return ConnectionSnapshot.from(this);
+    }
 }

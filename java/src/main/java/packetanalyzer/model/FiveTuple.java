@@ -86,6 +86,16 @@ public final class FiveTuple {
         return new FiveTuple(dstIp, srcIp, dstPort, srcPort, protocol);
     }
 
+    /**
+     * Converts this FiveTuple into its canonical, bidirectional flow identity.
+     * Both forward and reverse FiveTuples produce the identical CanonicalFlowKey.
+     *
+     * @return CanonicalFlowKey
+     */
+    public CanonicalFlowKey toCanonical() {
+        return CanonicalFlowKey.from(this);
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;

@@ -3,6 +3,7 @@ package packetanalyzer.api;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import packetanalyzer.model.Connection;
+import packetanalyzer.model.ConnectionSnapshot;
 import packetanalyzer.stats.DpiStatsService;
 
 import java.io.IOException;
@@ -39,8 +40,8 @@ public class FlowsApiHandler implements HttpHandler {
             return;
         }
 
-        List<Connection> connections = statsService.getActiveConnections();
-        String jsonResponse = JsonUtils.flowsToJson(connections);
+        List<ConnectionSnapshot> connections = statsService.getActiveConnectionSnapshots();
+        String jsonResponse = JsonUtils.snapshotsToJson(connections);
         byte[] responseBytes = jsonResponse.getBytes(StandardCharsets.UTF_8);
 
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");

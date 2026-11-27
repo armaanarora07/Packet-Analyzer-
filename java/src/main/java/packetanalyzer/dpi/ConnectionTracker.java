@@ -2,6 +2,7 @@ package packetanalyzer.dpi;
 
 import packetanalyzer.model.AppType;
 import packetanalyzer.model.Connection;
+import packetanalyzer.model.ConnectionSnapshot;
 import packetanalyzer.model.ConnectionState;
 import packetanalyzer.model.FiveTuple;
 
@@ -11,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
@@ -20,7 +22,7 @@ import java.util.function.Consumer;
  *
  * <p>Direct equivalent of the C++ {@code ConnectionTracker} class.</p>
  */
-public class ConnectionTracker {
+public class ConnectionTracker implements FlowRegistry {
 
     private final int trackerId;
     private final int maxConnections;
@@ -154,16 +156,42 @@ public class ConnectionTracker {
         }
     }
 
+    @Override
     public List<Connection> getAllConnections() {
         return new ArrayList<>(connections.values());
     }
 
+    @Override
+    public List<ConnectionSnapshot> getAllSnapshots() {
+        List<ConnectionSnapshot> snapshots = new ArrayList<>(connections.size());
+        for (Connection conn : connections.values()) {
+            snapshots.add(conn.snapshot());
+        }
+        return Collections.unmodifiableList(snapshots);
+    }
+
+    @Override
     public int getActiveCount() {
         return connections.size();
     }
 
+    @Override
     public void forEach(Consumer<Connection> consumer) {
         connections.values().forEach(consumer);
+    }
+
+    @Override
+    public void forEachSnapshot(Consumer<ConnectionSnapshot> consumer) {
+        Objects.requireNonNull(consumer, "consumer cannot be null");
+        connections.values().forEach(conn -> consumer.accept(conn.snapshot()));
+    }
+
+    public int getMaxConnections() {
+        return maxConnections;
+    }
+
+    public int getTrackerId() {
+        return trackerId;
     }
 
     public synchronized void clear() {

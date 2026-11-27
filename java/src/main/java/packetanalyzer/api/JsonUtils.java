@@ -2,6 +2,7 @@ package packetanalyzer.api;
 
 import packetanalyzer.model.AppType;
 import packetanalyzer.model.Connection;
+import packetanalyzer.model.ConnectionSnapshot;
 import packetanalyzer.stats.DpiStatistics;
 import packetanalyzer.stats.DpiStatsService;
 import packetanalyzer.util.NetworkUtils;
@@ -81,26 +82,38 @@ public final class JsonUtils {
         if (connections == null || connections.isEmpty()) {
             return "[]";
         }
+        List<ConnectionSnapshot> snapshots = connections.stream().map(Connection::snapshot).toList();
+        return snapshotsToJson(snapshots);
+    }
 
-        StringBuilder sb = new StringBuilder(connections.size() * 256);
+    /**
+     * Serializes connection snapshots to a JSON array.
+     * Thread-safe and immune to concurrent mutations on active connections.
+     */
+    public static String snapshotsToJson(List<ConnectionSnapshot> snapshots) {
+        if (snapshots == null || snapshots.isEmpty()) {
+            return "[]";
+        }
+
+        StringBuilder sb = new StringBuilder(snapshots.size() * 256);
         sb.append("[\n");
 
-        for (int i = 0; i < connections.size(); i++) {
-            Connection conn = connections.get(i);
+        for (int i = 0; i < snapshots.size(); i++) {
+            ConnectionSnapshot conn = snapshots.get(i);
             if (i > 0) sb.append(",\n");
 
             sb.append("  {\n");
-            sb.append("    \"srcIp\": \"").append(escape(conn.getTuple().getSrcIp())).append("\",\n");
-            sb.append("    \"dstIp\": \"").append(escape(conn.getTuple().getDstIp())).append("\",\n");
-            sb.append("    \"srcPort\": ").append(conn.getTuple().getSrcPort()).append(",\n");
-            sb.append("    \"dstPort\": ").append(conn.getTuple().getDstPort()).append(",\n");
-            sb.append("    \"protocol\": \"").append(escape(NetworkUtils.protocolToString(conn.getTuple().getProtocol()))).append("\",\n");
-            sb.append("    \"application\": \"").append(escape(conn.getAppType().getDisplayName())).append("\",\n");
-            sb.append("    \"sni\": \"").append(escape(conn.getSni())).append("\",\n");
+            sb.append("    \"srcIp\": \"").append(escape(conn.tuple().getSrcIp())).append("\",\n");
+            sb.append("    \"dstIp\": \"").append(escape(conn.tuple().getDstIp())).append("\",\n");
+            sb.append("    \"srcPort\": ").append(conn.tuple().getSrcPort()).append(",\n");
+            sb.append("    \"dstPort\": ").append(conn.tuple().getDstPort()).append(",\n");
+            sb.append("    \"protocol\": \"").append(escape(NetworkUtils.protocolToString(conn.tuple().getProtocol()))).append("\",\n");
+            sb.append("    \"application\": \"").append(escape(conn.appType().getDisplayName())).append("\",\n");
+            sb.append("    \"sni\": \"").append(escape(conn.sni())).append("\",\n");
             sb.append("    \"packetCount\": ").append(conn.getTotalPackets()).append(",\n");
             sb.append("    \"bytes\": ").append(conn.getTotalBytes()).append(",\n");
-            sb.append("    \"state\": \"").append(conn.getState().name()).append("\",\n");
-            sb.append("    \"action\": \"").append(conn.getAction().name()).append("\"\n");
+            sb.append("    \"state\": \"").append(conn.state().name()).append("\",\n");
+            sb.append("    \"action\": \"").append(conn.action().name()).append("\"\n");
             sb.append("  }");
         }
 

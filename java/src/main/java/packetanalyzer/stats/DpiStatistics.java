@@ -3,8 +3,28 @@ package packetanalyzer.stats;
 /**
  * Core statistics counters for DPI processing.
  *
- * <p>Per requirement #10: uses normal Java primitives for single-threaded processing,
- * with clear accessor methods prepared for UI/REST presentation.</p>
+ * <p><b>Thread-Safety and Concurrency Contract:</b>
+ * <ul>
+ *   <li><b>Worker-Confinement Model:</b> In the concurrent DPI engine, each worker thread mutates
+ *       only its own private {@code DpiStatistics} instance. Recording methods ({@link #recordPacket},
+ *       {@link #recordForwarded}, {@link #recordDropped}, {@link #setActiveConnections}) are {@code synchronized}
+ *       to guarantee safe atomic updates.</li>
+ *   <li><b>Cross-Thread Reporting:</b> External reporting threads (such as dashboard pollers or REST handlers)
+ *       MUST call {@link #snapshot()} to obtain an immutable, atomic, point-in-time copy across thread
+ *       boundaries.</li>
+ *   <li><b>Direct Primitive Getters:</b> Accessor methods ({@link #getTotalPackets()}, {@link #getTotalBytes()},
+ *       etc.) are non-synchronized primitive reads. They are intended exclusively for:
+ *       <ol>
+ *         <li>The owning worker thread itself.</li>
+ *         <li>Reading values from a snapshot instance returned by {@link #snapshot()}.</li>
+ *         <li>Final statistics aggregation <i>after</i> all worker threads have terminated and been joined
+ *             (where the Java Memory Model guarantees that actions in a thread happen-before any subsequent
+ *             actions in a thread that detects that termination via {@code Thread.join()}).</li>
+ *       </ol>
+ *       Calling direct primitive getters concurrently on an active worker's statistics instance without
+ *       first obtaining a {@link #snapshot()} is not supported.</li>
+ * </ul>
+ * </p>
  */
 public class DpiStatistics {
 
@@ -91,6 +111,41 @@ public class DpiStatistics {
         copy.otherPackets = this.otherPackets;
         copy.activeConnections = this.activeConnections;
         return copy;
+    }
+
+    /**
+     * Merges another DpiStatistics instance into this one by summing all counter values.
+     * Thread-safe.
+     *
+     * @param other Statistics to merge in (ignored if null)
+     */
+    public synchronized void merge(DpiStatistics other) {
+        if (other == null) return;
+        DpiStatistics snap = other.snapshot();
+        this.totalPackets += snap.totalPackets;
+        this.totalBytes += snap.totalBytes;
+        this.forwardedPackets += snap.forwardedPackets;
+        this.droppedPackets += snap.droppedPackets;
+        this.tcpPackets += snap.tcpPackets;
+        this.udpPackets += snap.udpPackets;
+        this.otherPackets += snap.otherPackets;
+        this.activeConnections += snap.activeConnections;
+    }
+
+    /**
+     * Aggregates multiple worker-local DpiStatistics instances into a single consolidated snapshot.
+     *
+     * @param statsCollection Collection of worker statistics instances
+     * @return Consolidated DpiStatistics
+     */
+    public static DpiStatistics aggregate(java.util.Collection<DpiStatistics> statsCollection) {
+        DpiStatistics aggregated = new DpiStatistics();
+        if (statsCollection != null) {
+            for (DpiStatistics s : statsCollection) {
+                aggregated.merge(s);
+            }
+        }
+        return aggregated;
     }
 
     @Override

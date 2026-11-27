@@ -1,8 +1,10 @@
 package packetanalyzer.stats;
 
 import packetanalyzer.dpi.ConnectionTracker;
+import packetanalyzer.dpi.FlowRegistry;
 import packetanalyzer.model.AppType;
 import packetanalyzer.model.Connection;
+import packetanalyzer.model.ConnectionSnapshot;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -21,22 +23,34 @@ import java.util.Map;
 public class DpiStatsService {
 
     private final DpiStatistics statistics;
-    private final ConnectionTracker connectionTracker;
+    private final FlowRegistry flowRegistry;
 
     public DpiStatsService(DpiStatistics statistics, ConnectionTracker connectionTracker) {
+        this(statistics, (FlowRegistry) connectionTracker);
+    }
+
+    public DpiStatsService(DpiStatistics statistics, FlowRegistry flowRegistry) {
         this.statistics = statistics;
-        this.connectionTracker = connectionTracker;
+        this.flowRegistry = flowRegistry;
     }
 
     public DpiStatistics getStatistics() {
         return statistics.snapshot();
     }
 
+    public FlowRegistry getFlowRegistry() {
+        return flowRegistry;
+    }
+
+    public ConnectionTracker getConnectionTracker() {
+        return (flowRegistry instanceof ConnectionTracker ct) ? ct : null;
+    }
+
     public Map<AppType, Long> getApplicationDistribution() {
         Map<AppType, Long> distribution = new EnumMap<>(AppType.class);
-        if (connectionTracker != null) {
-            connectionTracker.forEach(conn -> {
-                distribution.merge(conn.getAppType(), 1L, Long::sum);
+        if (flowRegistry != null) {
+            flowRegistry.forEachSnapshot(conn -> {
+                distribution.merge(conn.appType(), 1L, Long::sum);
             });
         }
         return distribution;
@@ -44,9 +58,9 @@ public class DpiStatsService {
 
     public Map<String, Long> getDomainDistribution() {
         Map<String, Long> domains = new HashMap<>();
-        if (connectionTracker != null) {
-            connectionTracker.forEach(conn -> {
-                String sni = conn.getSni();
+        if (flowRegistry != null) {
+            flowRegistry.forEachSnapshot(conn -> {
+                String sni = conn.sni();
                 if (sni != null && !sni.trim().isEmpty()) {
                     domains.merge(sni.trim(), 1L, Long::sum);
                 }
@@ -55,8 +69,23 @@ public class DpiStatsService {
         return domains;
     }
 
+    /**
+     * Returns a list of active connection instances.
+     *
+     * <p><b>Warning:</b> This method exposes mutable {@link Connection} objects and is retained
+     * strictly for backward compatibility with single-threaded execution. Concurrent or multi-worker
+     * reporting layers must call {@link #getActiveConnectionSnapshots()} instead.</p>
+     */
     public List<Connection> getActiveConnections() {
-        return connectionTracker != null ? connectionTracker.getAllConnections() : Collections.emptyList();
+        return flowRegistry != null ? flowRegistry.getAllConnections() : Collections.emptyList();
+    }
+
+    /**
+     * Returns an unmodifiable list of immutable snapshots of all active connections.
+     * Safe for concurrent callers and cross-thread reporting.
+     */
+    public List<ConnectionSnapshot> getActiveConnectionSnapshots() {
+        return flowRegistry != null ? flowRegistry.getAllSnapshots() : Collections.emptyList();
     }
 
     /**
@@ -81,7 +110,7 @@ public class DpiStatsService {
         sb.append("╠══════════════════════════════════════════════════════════════╣\n");
         sb.append(String.format("║ FLOW STATISTICS                                               ║\n"));
         sb.append(String.format("║   Active Flows:       %12d                        ║\n",
-            connectionTracker != null ? connectionTracker.getActiveCount() : 0));
+            flowRegistry != null ? flowRegistry.getActiveCount() : 0));
         sb.append("╚══════════════════════════════════════════════════════════════╝\n");
         return sb.toString();
     }
