@@ -49,15 +49,33 @@ public class PcapWriter implements Closeable {
     }
 
     public synchronized void writePacket(RawPacket packet) throws IOException {
+        if (packet == null) {
+            throw new IllegalArgumentException("packet cannot be null");
+        }
         if (!headerWritten) {
             writeGlobalHeader(null);
         }
         byte[] data = packet.getData();
+        packetanalyzer.model.PcapPacketHeader hdr = packet.getHeader();
+        int inclLen = hdr != null ? hdr.inclLen() : data.length;
+        int origLen = hdr != null ? hdr.origLen() : data.length;
+
+        if (data.length != inclLen) {
+            throw new IOException(
+                "Packet data buffer length (" + data.length + ") is inconsistent with header inclLen (" + inclLen + ")"
+            );
+        }
+        if (inclLen < 0 || origLen < 0 || inclLen > origLen) {
+            throw new IOException(
+                "Invalid PCAP packet length metadata: inclLen=" + inclLen + ", origLen=" + origLen
+            );
+        }
+
         ByteBuffer buf = ByteBuffer.allocate(16).order(this.byteOrder);
         buf.putInt((int) packet.getTimestampSec());
         buf.putInt((int) packet.getTimestampUsec());
-        buf.putInt(data.length);
-        buf.putInt(data.length);
+        buf.putInt(inclLen);
+        buf.putInt(origLen);
 
         outputStream.write(buf.array());
         outputStream.write(data);

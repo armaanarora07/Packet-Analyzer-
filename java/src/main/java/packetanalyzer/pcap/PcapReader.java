@@ -46,6 +46,13 @@ public interface PcapReader extends Closeable {
     PcapGlobalHeader getGlobalHeader();
 
     /**
+     * Returns the byte order detected from the PCAP magic number.
+     */
+    default java.nio.ByteOrder getByteOrder() {
+        return java.nio.ByteOrder.LITTLE_ENDIAN;
+    }
+
+    /**
      * Returns {@code true} if the reader is currently open.
      */
     boolean isOpen();

@@ -235,73 +235,13 @@ public class DpiEngine {
      * Inspects packet payload for TLS Client Hello SNI, HTTP Host, or DNS queries.
      */
     private void inspectPayload(ParsedPacket packet, Connection conn) {
-        byte[] rawData = packet.getRawData();
-        int offset = packet.getPayloadOffset();
-        int length = packet.getPayloadLength();
-
-        if (rawData == null || length <= 0 || offset >= rawData.length) {
-            return;
-        }
-
-        // 1. Try TLS SNI extraction (Port 443 or matching TLS Client Hello record)
-        if (packet.getDestPort() == 443 || SniExtractor.isTlsClientHello(rawData, offset, length)) {
-            Optional<String> sniOpt = SniExtractor.extract(rawData, offset, length);
-            if (sniOpt.isPresent()) {
-                String sni = sniOpt.get();
-                AppType app = ApplicationClassifier.classifyFromDomain(sni);
-                connectionTracker.classifyConnection(conn, app, sni);
-                return;
-            }
-        }
-
-        // 2. Try HTTP Host header extraction (Port 80 or matching HTTP request)
-        if (packet.getDestPort() == 80 || HttpHostExtractor.isHttpRequest(rawData, offset, length)) {
-            Optional<String> hostOpt = HttpHostExtractor.extract(rawData, offset, length);
-            if (hostOpt.isPresent()) {
-                String host = hostOpt.get();
-                AppType app = ApplicationClassifier.classifyFromDomain(host);
-                connectionTracker.classifyConnection(conn, app, host);
-                return;
-            }
-        }
-
-        // 3. Try DNS Query domain extraction (Port 53)
-        if (packet.getDestPort() == 53 || packet.getSrcPort() == 53) {
-            Optional<String> dnsOpt = DnsExtractor.extractQuery(rawData, offset, length);
-            if (dnsOpt.isPresent()) {
-                connectionTracker.classifyConnection(conn, AppType.DNS, dnsOpt.get());
-            }
-        }
+        DpiProcessor.inspectPayload(packet, conn, connectionTracker);
     }
 
     /**
      * Updates TCP connection lifecycle state from header flags.
      */
     private void updateTcpState(Connection conn, TcpHeader tcp) {
-        if (tcp.isSyn()) {
-            if (tcp.isAck()) {
-                conn.setSynAckSeen(true);
-            } else {
-                conn.setSynSeen(true);
-            }
-        }
-
-        if (conn.isSynSeen() && conn.isSynAckSeen() && tcp.isAck()) {
-            if (conn.getState() == ConnectionState.NEW) {
-                conn.setState(ConnectionState.ESTABLISHED);
-            }
-        }
-
-        if (tcp.isFin()) {
-            conn.setFinSeen(true);
-        }
-
-        if (tcp.isRst()) {
-            conn.setState(ConnectionState.CLOSED);
-        }
-
-        if (conn.isFinSeen() && tcp.isAck()) {
-            conn.setState(ConnectionState.CLOSED);
-        }
+        DpiProcessor.updateTcpState(conn, tcp);
     }
 }

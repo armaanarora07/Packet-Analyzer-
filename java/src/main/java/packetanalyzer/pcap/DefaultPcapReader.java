@@ -153,6 +153,11 @@ public class DefaultPcapReader implements PcapReader {
     }
 
     @Override
+    public ByteOrder getByteOrder() {
+        return byteOrder;
+    }
+
+    @Override
     public boolean isOpen() {
         return open;
     }
