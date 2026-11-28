@@ -766,14 +766,15 @@ class ConcurrentDpiEngineTest {
 
     @Test
     @DisplayName("Invalid output PCAP path triggers writer failure and propagates IOException")
-    void testWriterFailurePropagation() {
+    void testWriterFailurePropagation(@TempDir Path tempDir) {
         File samplePcap = findSamplePcap();
-        // Target path is an invalid filename or directory path on Windows
-        String invalidPath = "Z:\\non_existent_drive_12345\\impossible_dir\\output.pcap";
+        // Construct portable invalid path: target file resides inside a non-existent subdirectory
+        Path nonExistentDir = tempDir.resolve("non_existent_directory_12345");
+        Path invalidPath = nonExistentDir.resolve("output.pcap");
 
         EngineConfig config = EngineConfig.defaultConfig()
             .withWorkerCount(2)
-            .withOutputPath(invalidPath);
+            .withOutputPath(invalidPath.toAbsolutePath().toString());
 
         ConcurrentDpiEngine engine = new ConcurrentDpiEngine(config);
 
