@@ -1,6 +1,8 @@
 # Java / Maven
 **/target/
 *.class
+*.jar
+!**/.mvn/wrapper/maven-wrapper.jar
 
 # IDE
 .idea/
@@ -24,8 +26,23 @@ CMakeLists.txt
 dpi_engine
 WINDOWS_SETUP.md
 
-# Generated packet-analysis output
+# Generated PCAP output
 output.pcap
-
-# Generated filtered PCAP output
+**/output.pcap
+filtered.pcap
+**/filtered.pcap
 **/filtered_output.pcap
+benchmark*.pcap
+**/benchmark*.pcap
+
+# JFR recordings and profiling dumps
+*.jfr
+*allocation-samples*.txt
+*cpu-hotspots*.txt
+*thread-parks*.txt
+
+# Benchmark result exports
+benchmark*.json
+**/benchmark*.json
+benchmark*.csv
+**/benchmark*.csv

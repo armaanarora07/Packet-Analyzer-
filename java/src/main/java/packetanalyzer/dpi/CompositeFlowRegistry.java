@@ -38,6 +38,46 @@ public class CompositeFlowRegistry implements FlowRegistry {
         return total;
     }
 
+    public int getActiveTcpCount() {
+        int total = 0;
+        for (FlowRegistry registry : registries) {
+            if (registry instanceof ConnectionTracker ct) {
+                total += ct.getActiveTcpCount();
+            }
+        }
+        return total;
+    }
+
+    public int getActiveUdpCount() {
+        int total = 0;
+        for (FlowRegistry registry : registries) {
+            if (registry instanceof ConnectionTracker ct) {
+                total += ct.getActiveUdpCount();
+            }
+        }
+        return total;
+    }
+
+    public int getActiveClassifiedCount() {
+        int total = 0;
+        for (FlowRegistry registry : registries) {
+            if (registry instanceof ConnectionTracker ct) {
+                total += ct.getActiveClassifiedCount();
+            }
+        }
+        return total;
+    }
+
+    public int getActiveUnclassifiedCount() {
+        int total = 0;
+        for (FlowRegistry registry : registries) {
+            if (registry instanceof ConnectionTracker ct) {
+                total += ct.getActiveUnclassifiedCount();
+            }
+        }
+        return total;
+    }
+
     @Override
     public List<ConnectionSnapshot> getAllSnapshots() {
         List<ConnectionSnapshot> all = new ArrayList<>();

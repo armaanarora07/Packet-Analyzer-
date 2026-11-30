@@ -37,6 +37,7 @@ public class WorkerContext {
     private final ConnectionTracker connectionTracker;
     private final DpiStatistics statistics;
     private final RuleManager ruleManager;
+    private final long[] ruleDropByCategory = new long[packetanalyzer.rules.BlockReason.Type.values().length];
 
     /**
      * Constructs a WorkerContext with explicitly provided components.
@@ -183,6 +184,24 @@ public class WorkerContext {
 
     public RuleManager getRuleManager() {
         return ruleManager;
+    }
+
+    public void recordRuleDrop(packetanalyzer.rules.BlockReason.Type type) {
+        if (type != null) {
+            ruleDropByCategory[type.ordinal()]++;
+        }
+    }
+
+    public long getRuleDrops(packetanalyzer.rules.BlockReason.Type type) {
+        return type != null ? ruleDropByCategory[type.ordinal()] : 0L;
+    }
+
+    public java.util.Map<packetanalyzer.rules.BlockReason.Type, Long> getRuleDropBreakdown() {
+        java.util.Map<packetanalyzer.rules.BlockReason.Type, Long> map = new java.util.EnumMap<>(packetanalyzer.rules.BlockReason.Type.class);
+        for (packetanalyzer.rules.BlockReason.Type t : packetanalyzer.rules.BlockReason.Type.values()) {
+            map.put(t, ruleDropByCategory[t.ordinal()]);
+        }
+        return Collections.unmodifiableMap(map);
     }
 
     @Override

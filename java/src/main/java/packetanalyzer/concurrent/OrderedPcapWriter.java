@@ -48,6 +48,7 @@ public class OrderedPcapWriter implements AutoCloseable {
     private final AtomicBoolean stopped = new AtomicBoolean(false);
     private final AtomicReference<Throwable> failure = new AtomicReference<>(null);
     private final AtomicLong writtenCount = new AtomicLong(0);
+    private volatile long finalThreadAllocatedBytes = -1L;
 
     /**
      * Constructs an OrderedPcapWriter.
@@ -118,6 +119,7 @@ public class OrderedPcapWriter implements AutoCloseable {
                 }
             }
         } finally {
+            this.finalThreadAllocatedBytes = packetanalyzer.benchmark.MemoryProfiler.getCurrentThreadAllocatedBytes();
             closePcapWriter();
         }
     }
@@ -198,5 +200,9 @@ public class OrderedPcapWriter implements AutoCloseable {
 
     public File getOutputFile() {
         return outputFile;
+    }
+
+    public long getFinalThreadAllocatedBytes() {
+        return finalThreadAllocatedBytes;
     }
 }

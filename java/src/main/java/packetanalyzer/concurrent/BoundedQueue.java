@@ -21,6 +21,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *       and wakes blocked producers, while queued elements remain drainable by consumers until the buffer is empty.</li>
  *   <li><b>Termination Sentinel:</b> {@link #take()} and {@link #poll(long, TimeUnit)} return {@code null}
  *       only when the queue is closed AND completely empty.</li>
+ *   <li><b>Pipeline Concurrency Model:</b> In the concurrent DPI pipeline, each worker queue is operated
+ *       under a single-producer (PacketDispatcher on the ingestion thread) and single-consumer (Worker thread)
+ *       model. Saturation episodes and worker idle wait duration are tracked with zero fast-path timer overhead.</li>
  * </ul>
  * </p>
  *
@@ -34,6 +37,11 @@ public class BoundedQueue<T> {
     private final Condition notFull;
     private final Condition notEmpty;
     private volatile boolean closed;
+    private int peakSize;
+    private long saturationCount;
+    private long totalBlockedNanos;
+    private long workerIdleEpisodes;
+    private long workerIdleNanos;
 
     /**
      * Constructs a BoundedQueue with the specified maximum capacity.
@@ -65,16 +73,27 @@ public class BoundedQueue<T> {
         Objects.requireNonNull(item, "Item cannot be null");
         lock.lockInterruptibly();
         try {
-            while (buffer.size() >= capacity) {
-                if (closed) {
-                    throw new IllegalStateException("Queue is closed");
+            if (buffer.size() >= capacity) {
+                saturationCount++;
+                long startBlocked = System.nanoTime();
+                while (buffer.size() >= capacity) {
+                    if (closed) {
+                        throw new IllegalStateException("Queue is closed");
+                    }
+                    notFull.await();
                 }
-                notFull.await();
+                totalBlockedNanos += (System.nanoTime() - startBlocked);
             }
             if (closed) {
                 throw new IllegalStateException("Queue is closed");
             }
             buffer.add(item);
+            if (buffer.size() > peakSize) {
+                peakSize = buffer.size();
+            }
+            if (item instanceof EnqueueAware ea) {
+                ea.setEnqueueNanos(System.nanoTime());
+            }
             notEmpty.signal();
         } finally {
             lock.unlock();
@@ -96,16 +115,31 @@ public class BoundedQueue<T> {
         long nanos = unit.toNanos(timeout);
         lock.lockInterruptibly();
         try {
-            while (buffer.size() >= capacity) {
+            if (buffer.size() >= capacity) {
                 if (closed || nanos <= 0) {
                     return false;
                 }
-                nanos = notFull.awaitNanos(nanos);
+                saturationCount++;
+                long startBlocked = System.nanoTime();
+                while (buffer.size() >= capacity) {
+                    if (closed || nanos <= 0) {
+                        totalBlockedNanos += (System.nanoTime() - startBlocked);
+                        return false;
+                    }
+                    nanos = notFull.awaitNanos(nanos);
+                }
+                totalBlockedNanos += (System.nanoTime() - startBlocked);
             }
             if (closed) {
                 return false;
             }
             buffer.add(item);
+            if (buffer.size() > peakSize) {
+                peakSize = buffer.size();
+            }
+            if (item instanceof EnqueueAware ea) {
+                ea.setEnqueueNanos(System.nanoTime());
+            }
             notEmpty.signal();
             return true;
         } finally {
@@ -128,6 +162,12 @@ public class BoundedQueue<T> {
                 return false;
             }
             buffer.add(item);
+            if (buffer.size() > peakSize) {
+                peakSize = buffer.size();
+            }
+            if (item instanceof EnqueueAware ea) {
+                ea.setEnqueueNanos(System.nanoTime());
+            }
             notEmpty.signal();
             return true;
         } finally {
@@ -146,11 +186,20 @@ public class BoundedQueue<T> {
     public T take() throws InterruptedException {
         lock.lockInterruptibly();
         try {
-            while (buffer.isEmpty()) {
-                if (closed) {
-                    return null;
+            if (buffer.isEmpty() && !closed) {
+                workerIdleEpisodes++;
+                long startIdle = System.nanoTime();
+                while (buffer.isEmpty()) {
+                    if (closed) {
+                        workerIdleNanos += (System.nanoTime() - startIdle);
+                        return null;
+                    }
+                    notEmpty.await();
                 }
-                notEmpty.await();
+                workerIdleNanos += (System.nanoTime() - startIdle);
+            }
+            if (closed && buffer.isEmpty()) {
+                return null;
             }
             T item = buffer.poll();
             notFull.signal();
@@ -172,11 +221,23 @@ public class BoundedQueue<T> {
         long nanos = unit.toNanos(timeout);
         lock.lockInterruptibly();
         try {
-            while (buffer.isEmpty()) {
-                if (closed || nanos <= 0) {
+            if (buffer.isEmpty() && !closed) {
+                if (nanos <= 0) {
                     return null;
                 }
-                nanos = notEmpty.awaitNanos(nanos);
+                workerIdleEpisodes++;
+                long startIdle = System.nanoTime();
+                while (buffer.isEmpty()) {
+                    if (closed || nanos <= 0) {
+                        workerIdleNanos += (System.nanoTime() - startIdle);
+                        return null;
+                    }
+                    nanos = notEmpty.awaitNanos(nanos);
+                }
+                workerIdleNanos += (System.nanoTime() - startIdle);
+            }
+            if (closed && buffer.isEmpty()) {
+                return null;
             }
             T item = buffer.poll();
             notFull.signal();
@@ -292,6 +353,67 @@ public class BoundedQueue<T> {
         try {
             buffer.clear();
             notFull.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Returns the maximum number of elements held in this queue simultaneously (high-water mark).
+     */
+    public int getPeakSize() {
+        lock.lock();
+        try {
+            return peakSize;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Returns the number of times a producer encountered a full queue (buffer.size >= capacity)
+     * and was forced to block.
+     */
+    public long getSaturationCount() {
+        lock.lock();
+        try {
+            return saturationCount;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Returns the cumulative nanoseconds producers spent blocked waiting for queue space.
+     */
+    public long getTotalBlockedNanos() {
+        lock.lock();
+        try {
+            return totalBlockedNanos;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Returns the number of times a consumer encountered an empty queue and entered an idle wait episode.
+     */
+    public long getWorkerIdleEpisodes() {
+        lock.lock();
+        try {
+            return workerIdleEpisodes;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Returns the cumulative nanoseconds consumers spent idle waiting for elements to arrive.
+     */
+    public long getWorkerIdleNanos() {
+        lock.lock();
+        try {
+            return workerIdleNanos;
         } finally {
             lock.unlock();
         }

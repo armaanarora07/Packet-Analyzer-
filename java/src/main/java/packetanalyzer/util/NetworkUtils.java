@@ -12,6 +12,11 @@ public final class NetworkUtils {
         // Utility class
     }
 
+    private static final char[] HEX_DIGITS = {
+        '0', '1', '2', '3', '4', '5', '6', '7',
+        '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
+    };
+
     /**
      * Converts a 6-byte array into a standard MAC address string (e.g. 00:1a:2b:3c:4d:5e).
      */
@@ -19,12 +24,17 @@ public final class NetworkUtils {
         if (mac == null || mac.length < 6) {
             return "00:00:00:00:00:00";
         }
-        StringBuilder sb = new StringBuilder(17);
+        char[] chars = new char[17];
+        int idx = 0;
         for (int i = 0; i < 6; i++) {
-            if (i > 0) sb.append(':');
-            sb.append(String.format("%02x", mac[i] & 0xFF));
+            if (i > 0) {
+                chars[idx++] = ':';
+            }
+            int b = mac[i] & 0xFF;
+            chars[idx++] = HEX_DIGITS[b >>> 4];
+            chars[idx++] = HEX_DIGITS[b & 0x0F];
         }
-        return sb.toString();
+        return new String(chars);
     }
 
     /**

@@ -29,8 +29,15 @@ public class ConnectionTracker implements FlowRegistry {
     private final Map<FiveTuple, Connection> connections;
 
     private long totalSeen = 0;
+    private long admittedTcpFlows = 0;
+    private long admittedUdpFlows = 0;
+    private int activeTcpFlows = 0;
+    private int activeUdpFlows = 0;
+    private int activeClassifiedFlows = 0;
     private long classifiedCount = 0;
     private long blockedCount = 0;
+    private long evictedCount = 0;
+    private long stalePurgedCount = 0;
 
     public ConnectionTracker(int trackerId, int maxConnections) {
         this.trackerId = trackerId;
@@ -59,6 +66,13 @@ public class ConnectionTracker implements FlowRegistry {
         Connection conn = new Connection(tuple);
         connections.put(tuple, conn);
         totalSeen++;
+        if (tuple.getProtocol() == 6) {
+            admittedTcpFlows++;
+            activeTcpFlows++;
+        } else if (tuple.getProtocol() == 17) {
+            admittedUdpFlows++;
+            activeUdpFlows++;
+        }
         return conn;
     }
 
@@ -93,6 +107,7 @@ public class ConnectionTracker implements FlowRegistry {
         if (conn != null && conn.getState() != ConnectionState.CLASSIFIED) {
             conn.classify(app, sni);
             classifiedCount++;
+            activeClassifiedFlows++;
         }
     }
 
@@ -129,13 +144,22 @@ public class ConnectionTracker implements FlowRegistry {
         for (Map.Entry<FiveTuple, Connection> entry : connections.entrySet()) {
             Connection conn = entry.getValue();
             Duration idle = Duration.between(conn.getLastSeen(), now);
-            if (idle.compareTo(timeout) > 0 || conn.getState() == ConnectionState.CLOSED) {
+            if (idle.compareTo(timeout) >= 0 || conn.getState() == ConnectionState.CLOSED) {
                 toRemove.add(entry.getKey());
             }
         }
 
         for (FiveTuple tuple : toRemove) {
-            connections.remove(tuple);
+            Connection removed = connections.remove(tuple);
+            stalePurgedCount++;
+            if (tuple.getProtocol() == 6) {
+                activeTcpFlows--;
+            } else if (tuple.getProtocol() == 17) {
+                activeUdpFlows--;
+            }
+            if (removed != null && removed.getState() == ConnectionState.CLASSIFIED) {
+                activeClassifiedFlows--;
+            }
         }
         return toRemove.size();
     }
@@ -143,17 +167,32 @@ public class ConnectionTracker implements FlowRegistry {
     private void evictOldest() {
         if (connections.isEmpty()) return;
         FiveTuple oldestKey = null;
+        Connection oldestConn = null;
         Instant oldestTime = Instant.MAX;
 
         for (Map.Entry<FiveTuple, Connection> entry : connections.entrySet()) {
             if (entry.getValue().getLastSeen().isBefore(oldestTime)) {
                 oldestTime = entry.getValue().getLastSeen();
                 oldestKey = entry.getKey();
+                oldestConn = entry.getValue();
             }
         }
         if (oldestKey != null) {
             connections.remove(oldestKey);
+            evictedCount++;
+            if (oldestKey.getProtocol() == 6) {
+                activeTcpFlows--;
+            } else if (oldestKey.getProtocol() == 17) {
+                activeUdpFlows--;
+            }
+            if (oldestConn != null && oldestConn.getState() == ConnectionState.CLASSIFIED) {
+                activeClassifiedFlows--;
+            }
         }
+    }
+
+    public long getEvictedCount() {
+        return evictedCount;
     }
 
     @Override
@@ -197,18 +236,82 @@ public class ConnectionTracker implements FlowRegistry {
     public synchronized void clear() {
         connections.clear();
         totalSeen = 0;
+        admittedTcpFlows = 0;
+        admittedUdpFlows = 0;
+        activeTcpFlows = 0;
+        activeUdpFlows = 0;
+        activeClassifiedFlows = 0;
         classifiedCount = 0;
         blockedCount = 0;
+        evictedCount = 0;
+        stalePurgedCount = 0;
+    }
+
+    public synchronized int getActiveTcpCount() {
+        return activeTcpFlows;
+    }
+
+    public synchronized int getActiveUdpCount() {
+        return activeUdpFlows;
+    }
+
+    public synchronized int getActiveClassifiedCount() {
+        return activeClassifiedFlows;
+    }
+
+    public synchronized int getActiveUnclassifiedCount() {
+        return Math.max(0, connections.size() - activeClassifiedFlows);
+    }
+
+    public synchronized long getAdmittedTcpCount() {
+        return admittedTcpFlows;
+    }
+
+    public synchronized long getAdmittedUdpCount() {
+        return admittedUdpFlows;
+    }
+
+    public synchronized long getStalePurgedCount() {
+        return stalePurgedCount;
     }
 
     public record TrackerStats(
         int activeConnections,
+        int activeTcpFlows,
+        int activeUdpFlows,
+        int activeClassifiedFlows,
+        int activeUnclassifiedFlows,
         long totalSeen,
+        long admittedTcpFlows,
+        long admittedUdpFlows,
         long classifiedCount,
-        long blockedCount
-    ) {}
+        long blockedCount,
+        long evictedCount,
+        long stalePurgedCount
+    ) {
+        public TrackerStats(int activeConnections, long totalSeen, long classifiedCount, long blockedCount, long evictedCount) {
+            this(activeConnections, 0, 0, 0, 0, totalSeen, 0, 0, classifiedCount, blockedCount, evictedCount, 0);
+        }
+
+        public TrackerStats(int activeConnections, long totalSeen, long classifiedCount, long blockedCount) {
+            this(activeConnections, 0, 0, 0, 0, totalSeen, 0, 0, classifiedCount, blockedCount, 0L, 0);
+        }
+    }
 
     public TrackerStats getStats() {
-        return new TrackerStats(connections.size(), totalSeen, classifiedCount, blockedCount);
+        return new TrackerStats(
+            connections.size(),
+            activeTcpFlows,
+            activeUdpFlows,
+            activeClassifiedFlows,
+            Math.max(0, connections.size() - activeClassifiedFlows),
+            totalSeen,
+            admittedTcpFlows,
+            admittedUdpFlows,
+            classifiedCount,
+            blockedCount,
+            evictedCount,
+            stalePurgedCount
+        );
     }
 }

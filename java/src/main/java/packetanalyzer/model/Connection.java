@@ -23,6 +23,7 @@ public final class Connection {
     private Instant lastSeen;
 
     private PacketAction action;
+    private packetanalyzer.rules.BlockReason blockReason;
 
     // TCP Handshake & Termination state flags
     private boolean synSeen;
@@ -162,8 +163,20 @@ public final class Connection {
      * Marks this connection as blocked.
      */
     public void block() {
+        block(null);
+    }
+
+    /**
+     * Marks this connection as blocked with a specific rule block reason.
+     */
+    public void block(packetanalyzer.rules.BlockReason reason) {
         this.state = ConnectionState.BLOCKED;
         this.action = PacketAction.DROP;
+        this.blockReason = reason;
+    }
+
+    public packetanalyzer.rules.BlockReason getBlockReason() {
+        return blockReason;
     }
 
     /**

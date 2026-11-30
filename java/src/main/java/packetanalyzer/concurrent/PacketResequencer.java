@@ -47,6 +47,7 @@ public class PacketResequencer {
     private final AtomicBoolean aborted;
     private volatile long totalExpectedPackets = -1;
     private volatile Throwable failure;
+    private int peakBufferSize = 0;
 
     public PacketResequencer() {
         this.buffer = new ConcurrentHashMap<>();
@@ -80,7 +81,19 @@ public class PacketResequencer {
             if (previous != null) {
                 throw new IllegalStateException("Duplicate sequence number submitted to resequencer: " + seq);
             }
+            if (buffer.size() > peakBufferSize) {
+                peakBufferSize = buffer.size();
+            }
             readyCondition.signal();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public int getPeakBufferSize() {
+        lock.lock();
+        try {
+            return peakBufferSize;
         } finally {
             lock.unlock();
         }

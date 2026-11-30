@@ -18,6 +18,7 @@ public final class ParsedPacket {
     private final byte[] rawData;
     private final int payloadOffset;
     private final int payloadLength;
+    private final Optional<FiveTuple> fiveTuple;
 
     public ParsedPacket(long timestampSec,
                         long timestampUsec,
@@ -37,6 +38,17 @@ public final class ParsedPacket {
         this.rawData = rawData;
         this.payloadOffset = payloadOffset;
         this.payloadLength = payloadLength;
+
+        if (ipv4Header != null && (tcpHeader != null || udpHeader != null)) {
+            String srcIp = ipv4Header.srcIp();
+            String destIp = ipv4Header.destIp();
+            int srcPort = tcpHeader != null ? tcpHeader.srcPort() : udpHeader.srcPort();
+            int destPort = tcpHeader != null ? tcpHeader.destPort() : udpHeader.destPort();
+            int protocol = ipv4Header.protocol();
+            this.fiveTuple = Optional.of(new FiveTuple(srcIp, destIp, srcPort, destPort, protocol));
+        } else {
+            this.fiveTuple = Optional.empty();
+        }
     }
 
     public long getTimestampSec() {
@@ -123,18 +135,9 @@ public final class ParsedPacket {
     }
 
     /**
-     * Builds the FiveTuple flow identifier if IP and transport layers are present.
+     * Returns the cached FiveTuple flow identifier if IP and transport layers are present.
      */
     public Optional<FiveTuple> getFiveTuple() {
-        if (hasIp() && (hasTcp() || hasUdp())) {
-            return Optional.of(new FiveTuple(
-                getSrcIp(),
-                getDestIp(),
-                getSrcPort(),
-                getDestPort(),
-                getProtocol()
-            ));
-        }
-        return Optional.empty();
+        return fiveTuple;
     }
 }

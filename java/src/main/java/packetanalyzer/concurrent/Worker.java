@@ -38,6 +38,7 @@ public class Worker implements Runnable {
     private final BoundedQueue<PacketJob> inputQueue;
     private final Consumer<WorkerResult> resultHandler;
     private final Runnable failureCallback;
+    private final WorkerLatencyTracker latencyTracker;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean completed = new AtomicBoolean(false);
@@ -46,6 +47,7 @@ public class Worker implements Runnable {
     private final AtomicReference<PacketJob> lastFailedJob = new AtomicReference<>(null);
 
     private long processedCount = 0;
+    private volatile long finalThreadAllocatedBytes = -1L;
 
     /**
      * Constructs a Worker with a context and input queue.
@@ -54,7 +56,7 @@ public class Worker implements Runnable {
      * @param inputQueue Bounded ingress queue
      */
     public Worker(WorkerContext context, BoundedQueue<PacketJob> inputQueue) {
-        this(context, inputQueue, null, null);
+        this(context, inputQueue, null, null, null);
     }
 
     /**
@@ -65,7 +67,7 @@ public class Worker implements Runnable {
      * @param resultHandler Optional consumer for emitted {@link WorkerResult} instances
      */
     public Worker(WorkerContext context, BoundedQueue<PacketJob> inputQueue, Consumer<WorkerResult> resultHandler) {
-        this(context, inputQueue, resultHandler, null);
+        this(context, inputQueue, resultHandler, null, null);
     }
 
     /**
@@ -80,10 +82,28 @@ public class Worker implements Runnable {
                   BoundedQueue<PacketJob> inputQueue,
                   Consumer<WorkerResult> resultHandler,
                   Runnable failureCallback) {
+        this(context, inputQueue, resultHandler, failureCallback, null);
+    }
+
+    /**
+     * Constructs a Worker with a context, input queue, result handler, failure callback, and latency tracker.
+     *
+     * @param context         WorkerContext encapsulating private connection table and statistics
+     * @param inputQueue      Bounded ingress queue
+     * @param resultHandler   Optional consumer for emitted {@link WorkerResult} instances
+     * @param failureCallback Optional callback invoked immediately when an unhandled error occurs
+     * @param latencyTracker  Optional worker latency tracker for M2.2 telemetry
+     */
+    public Worker(WorkerContext context,
+                  BoundedQueue<PacketJob> inputQueue,
+                  Consumer<WorkerResult> resultHandler,
+                  Runnable failureCallback,
+                  WorkerLatencyTracker latencyTracker) {
         this.context = Objects.requireNonNull(context, "context cannot be null");
         this.inputQueue = Objects.requireNonNull(inputQueue, "inputQueue cannot be null");
         this.resultHandler = resultHandler;
         this.failureCallback = failureCallback;
+        this.latencyTracker = latencyTracker;
     }
 
     /**
@@ -110,6 +130,11 @@ public class Worker implements Runnable {
                     break;
                 }
 
+                long t2 = 0;
+                if (latencyTracker != null) {
+                    t2 = System.nanoTime();
+                }
+
                 WorkerResult result;
                 try {
                     result = processPacket(job);
@@ -119,6 +144,14 @@ public class Worker implements Runnable {
                     inputQueue.close(); // Immediately unblock waiting dispatcher on this queue
                     notifyFailureCallback();
                     throw t;
+                }
+
+                if (latencyTracker != null) {
+                    long t3 = System.nanoTime();
+                    long queueWait = Math.max(0, t2 - job.enqueueNanos());
+                    long procTime = Math.max(0, t3 - t2);
+                    long pipeTime = Math.max(0, t3 - job.dispatchNanos());
+                    latencyTracker.record(queueWait, procTime, pipeTime);
                 }
 
                 if (resultHandler != null) {
@@ -137,6 +170,7 @@ public class Worker implements Runnable {
                 processedCount++;
             }
         } finally {
+            this.finalThreadAllocatedBytes = packetanalyzer.benchmark.MemoryProfiler.getCurrentThreadAllocatedBytes();
             running.set(false);
             // Synchronize final active connection count into worker statistics
             context.getStatistics().setActiveConnections(context.getConnectionTracker().getActiveCount());
@@ -199,6 +233,18 @@ public class Worker implements Runnable {
         return processedCount;
     }
 
+    public long getWorkerIdleEpisodes() {
+        return inputQueue.getWorkerIdleEpisodes();
+    }
+
+    public long getWorkerIdleNanos() {
+        return inputQueue.getWorkerIdleNanos();
+    }
+
+    public long getFinalThreadAllocatedBytes() {
+        return finalThreadAllocatedBytes;
+    }
+
     public int getUnprocessedJobCount() {
         return inputQueue.size();
     }
@@ -230,5 +276,9 @@ public class Worker implements Runnable {
     public long getFailedSequenceNumber() {
         PacketJob failed = lastFailedJob.get();
         return failed != null ? failed.sequenceNumber() : -1;
+    }
+
+    public WorkerLatencyTracker getLatencyTracker() {
+        return latencyTracker;
     }
 }

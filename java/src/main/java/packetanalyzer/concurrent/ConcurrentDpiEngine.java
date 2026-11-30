@@ -1,6 +1,7 @@
 package packetanalyzer.concurrent;
 
 import packetanalyzer.dpi.CompositeFlowRegistry;
+import packetanalyzer.dpi.ConnectionTracker;
 import packetanalyzer.dpi.FlowRegistry;
 import packetanalyzer.model.PacketAction;
 import packetanalyzer.model.PacketJob;
@@ -22,7 +23,10 @@ import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -81,6 +85,8 @@ public class ConcurrentDpiEngine implements AutoCloseable {
     private PacketResequencer resequencer;
     private OrderedPcapWriter orderedPcapWriter;
     private volatile Thread drainerThread;
+    private volatile long drainerThreadAllocatedBytes = -1L;
+    private packetanalyzer.benchmark.DpiMemorySampler memorySampler;
 
     public ConcurrentDpiEngine() {
         this(EngineConfig.defaultConfig(), new RuleManager());
@@ -179,6 +185,14 @@ public class ConcurrentDpiEngine implements AutoCloseable {
         long startNanos = System.nanoTime();
         this.resequencer = new PacketResequencer();
 
+        if (config.trackMemory()) {
+            this.memorySampler = new packetanalyzer.benchmark.DpiMemorySampler(config.memorySampleIntervalMs());
+            this.memorySampler.start();
+        }
+        long startIngestionAlloc = config.trackMemory()
+            ? packetanalyzer.benchmark.MemoryProfiler.getCurrentThreadAllocatedBytes()
+            : -1L;
+
         // Initialize and start single-threaded OrderedPcapWriter if output file is requested,
         // or a lightweight sequential drainer thread when output writing is disabled
         if (effectiveOutputPath != null && !effectiveOutputPath.trim().isEmpty()) {
@@ -227,11 +241,13 @@ public class ConcurrentDpiEngine implements AutoCloseable {
 
         // Instantiate workers and start dedicated worker threads
         for (int i = 0; i < config.workerCount(); i++) {
+            WorkerLatencyTracker tracker = config.trackLatency() ? new WorkerLatencyTracker(i) : null;
             Worker worker = new Worker(
                 contexts.get(i),
                 workerQueues.get(i),
                 combinedConsumer,
-                dispatcher::close
+                dispatcher::close,
+                tracker
             );
             workers.add(worker);
             Thread thread = new Thread(worker, "dpi-worker-" + i);
@@ -243,6 +259,15 @@ public class ConcurrentDpiEngine implements AutoCloseable {
         long routed = 0;
         long nonFlow = 0;
         long corrupt = 0;
+
+        long inFlightSaturationCount = 0;
+        long inFlightBlockedNanos = 0;
+
+        long corruptL2HeaderPackets = 0;
+        long unsupportedEtherTypePackets = 0;
+        long invalidIpv4HeaderPackets = 0;
+        long unsupportedL4ProtocolPackets = 0;
+        long truncatedL4HeaderPackets = 0;
 
         RawPacket raw;
         boolean aborted = false;
@@ -258,7 +283,16 @@ public class ConcurrentDpiEngine implements AutoCloseable {
                 checkDrainerFailures();
 
                 // Acquire permit from global in-flight window
-                inFlightSemaphore.acquire();
+                if (config.trackDiagnostics()) {
+                    if (!inFlightSemaphore.tryAcquire()) {
+                        inFlightSaturationCount++;
+                        long semStart = System.nanoTime();
+                        inFlightSemaphore.acquire();
+                        inFlightBlockedNanos += (System.nanoTime() - semStart);
+                    }
+                } else {
+                    inFlightSemaphore.acquire();
+                }
                 boolean permitTransferred = false;
 
                 try {
@@ -291,6 +325,19 @@ public class ConcurrentDpiEngine implements AutoCloseable {
                             permitTransferred = true; // Ownership transferred to PacketCompletion token
                             totalInput++;
                             nonFlow++;
+                            if (config.trackDiagnostics()) {
+                                packetanalyzer.model.PacketDiagnosticCategory cat = packetanalyzer.model.PacketDiagnosticCategory.categorize(
+                                    raw,
+                                    dispatchResult.job() != null ? dispatchResult.job().parsedPacket() : null
+                                );
+                                switch (cat) {
+                                    case UNSUPPORTED_ETHERTYPE -> unsupportedEtherTypePackets++;
+                                    case INVALID_IPV4 -> invalidIpv4HeaderPackets++;
+                                    case UNSUPPORTED_L4 -> unsupportedL4ProtocolPackets++;
+                                    case TRUNCATED_L4 -> truncatedL4HeaderPackets++;
+                                    default -> {}
+                                }
+                            }
                             recordNonFlowPacket(raw, dispatchResult);
                             PacketCompletion completion = new PacketCompletion(
                                 dispatchResult.sequenceNumber(),
@@ -306,6 +353,9 @@ public class ConcurrentDpiEngine implements AutoCloseable {
                             permitTransferred = true; // Ownership transferred to PacketCompletion token
                             totalInput++;
                             corrupt++;
+                            if (config.trackDiagnostics()) {
+                                corruptL2HeaderPackets++;
+                            }
                             nonFlowCorruptStatistics.recordPacket(raw.getLength(), false, false);
                             PacketCompletion completion = new PacketCompletion(
                                 dispatchResult.sequenceNumber(),
@@ -380,6 +430,11 @@ public class ConcurrentDpiEngine implements AutoCloseable {
             joinWorkers();
             if (aborted || stopped.get()) {
                 reclaimUnprocessedWorkPermits();
+                if (memorySampler != null) {
+                    try {
+                        memorySampler.close();
+                    } catch (Throwable ignored) {}
+                }
             }
         }
 
@@ -415,6 +470,228 @@ public class ConcurrentDpiEngine implements AutoCloseable {
 
         long writtenPackets = orderedPcapWriter != null ? orderedPcapWriter.getWrittenCount() : 0;
 
+        long ingestionAlloc = (config.trackMemory() && startIngestionAlloc >= 0)
+            ? Math.max(0, packetanalyzer.benchmark.MemoryProfiler.getCurrentThreadAllocatedBytes() - startIngestionAlloc)
+            : -1L;
+
+        if (memorySampler != null) {
+            try {
+                memorySampler.close();
+            } catch (Throwable t) {
+                logger.warn("Error closing memory sampler: {}", t.getMessage());
+            }
+        }
+
+        EngineMemoryReport memoryReport = null;
+        if (config.trackMemory()) {
+            int peakResequencer = resequencer != null ? resequencer.getPeakBufferSize() : 0;
+            List<Integer> peakQueues = new ArrayList<>(workerQueues.size());
+            for (BoundedQueue<PacketJob> q : workerQueues) {
+                peakQueues.add(q.getPeakSize());
+            }
+
+            List<Integer> workerActive = new ArrayList<>(contexts.size());
+            List<Integer> workerCaps = new ArrayList<>(contexts.size());
+            List<Long> workerSeen = new ArrayList<>(contexts.size());
+            List<Long> workerEvicted = new ArrayList<>(contexts.size());
+            long totalEvicted = 0;
+
+            for (WorkerContext ctx : contexts) {
+                ConnectionTracker ct = ctx.getConnectionTracker();
+                workerActive.add(ct.getActiveCount());
+                workerCaps.add(ct.getMaxConnections());
+                workerSeen.add(ct.getStats().totalSeen());
+                workerEvicted.add(ct.getEvictedCount());
+                totalEvicted += ct.getEvictedCount();
+            }
+
+            List<Long> workerThreadAllocs = new ArrayList<>(workers.size());
+            long sumWorkerAllocs = 0;
+            boolean allWorkerAllocValid = true;
+
+            for (Worker worker : workers) {
+                long alloc = worker.getFinalThreadAllocatedBytes();
+                workerThreadAllocs.add(alloc);
+                if (alloc >= 0) {
+                    sumWorkerAllocs += alloc;
+                } else {
+                    allWorkerAllocValid = false;
+                }
+            }
+
+            long drainerAlloc = orderedPcapWriter != null
+                ? orderedPcapWriter.getFinalThreadAllocatedBytes()
+                : drainerThreadAllocatedBytes;
+
+            boolean allocSupported = packetanalyzer.benchmark.MemoryProfiler.isThreadAllocSupported();
+            long totalEngineAlloc = -1L;
+            if (allocSupported && allWorkerAllocValid && ingestionAlloc >= 0) {
+                totalEngineAlloc = ingestionAlloc + sumWorkerAllocs + Math.max(0, drainerAlloc);
+            }
+
+            long peakSampled = memorySampler != null ? memorySampler.getPeakSampledBytes() : -1L;
+            String samplerStatus = memorySampler != null ? memorySampler.getTerminationStatus() : "DISABLED";
+
+            memoryReport = new EngineMemoryReport(
+                peakResequencer,
+                peakQueues,
+                workerActive,
+                workerCaps,
+                workerSeen,
+                workerEvicted,
+                compositeFlowRegistry.getActiveCount(),
+                totalEvicted,
+                workerThreadAllocs,
+                ingestionAlloc,
+                drainerAlloc,
+                totalEngineAlloc,
+                allocSupported,
+                samplerStatus,
+                peakSampled
+            );
+        }
+
+        EngineLatencyReport latencyReport = null;
+        if (config.trackLatency()) {
+            LatencyHistogram globalQueueWait = new LatencyHistogram();
+            LatencyHistogram globalProcessing = new LatencyHistogram();
+            LatencyHistogram globalPipeline = new LatencyHistogram();
+            List<WorkerLatencySnapshot> snapshots = new ArrayList<>();
+
+            for (Worker worker : workers) {
+                WorkerLatencyTracker tracker = worker.getLatencyTracker();
+                if (tracker != null) {
+                    globalQueueWait.merge(tracker.getQueueWaitHistogram());
+                    globalProcessing.merge(tracker.getProcessingHistogram());
+                    globalPipeline.merge(tracker.getPipelineHistogram());
+                    snapshots.add(tracker.snapshot());
+                }
+            }
+
+            latencyReport = new EngineLatencyReport(
+                globalQueueWait.toDistribution(),
+                globalProcessing.toDistribution(),
+                globalPipeline.toDistribution(),
+                snapshots
+            );
+        }
+
+        EngineDiagnosticsReport diagnosticsReport = null;
+        if (config.trackDiagnostics()) {
+            boolean isConservationSatisfied = (totalInput == corrupt + nonFlow + routed)
+                && (routed == processedCount + unprocessedJobs.size())
+                && (processedCount == (aggregated.getForwardedPackets() - nonFlow) + droppedPacketsCount(aggregated));
+
+            List<Long> workerDispatched = new ArrayList<>(dispatcher.getWorkerCount());
+            for (long count : dispatcher.getWorkerDispatchedPackets()) {
+                workerDispatched.add(count);
+            }
+
+            List<Long> workerProcessed = new ArrayList<>(workers.size());
+            List<Long> queueSaturations = new ArrayList<>(workerQueues.size());
+            List<Long> queueBlocked = new ArrayList<>(workerQueues.size());
+            List<Long> idleEpisodes = new ArrayList<>(workers.size());
+            List<Long> idleNanos = new ArrayList<>(workers.size());
+
+            for (int i = 0; i < workers.size(); i++) {
+                Worker w = workers.get(i);
+                BoundedQueue<PacketJob> q = workerQueues.get(i);
+                workerProcessed.add(w.getProcessedCount());
+                queueSaturations.add(q.getSaturationCount());
+                queueBlocked.add(q.getTotalBlockedNanos());
+                idleEpisodes.add(w.getWorkerIdleEpisodes());
+                idleNanos.add(w.getWorkerIdleNanos());
+            }
+
+            OptionalDouble cv = OptionalDouble.empty();
+            if (!workerProcessed.isEmpty()) {
+                double sum = 0;
+                for (long c : workerProcessed) sum += c;
+                double mean = sum / workerProcessed.size();
+                if (mean > 0) {
+                    double varianceSum = 0;
+                    for (long c : workerProcessed) {
+                        varianceSum += (c - mean) * (c - mean);
+                    }
+                    double stddev = Math.sqrt(varianceSum / workerProcessed.size());
+                    cv = OptionalDouble.of(100.0 * stddev / mean);
+                }
+            }
+
+            long totalAdmittedFlows = 0;
+            long totalAdmittedTcp = 0;
+            long totalAdmittedUdp = 0;
+            long totalEvictedFlows = 0;
+            long totalStalePurgedFlows = 0;
+            Map<packetanalyzer.rules.BlockReason.Type, Long> ruleDrops = new java.util.EnumMap<>(packetanalyzer.rules.BlockReason.Type.class);
+            for (packetanalyzer.rules.BlockReason.Type t : packetanalyzer.rules.BlockReason.Type.values()) {
+                ruleDrops.put(t, 0L);
+            }
+
+            for (WorkerContext ctx : contexts) {
+                ConnectionTracker.TrackerStats st = ctx.getConnectionTracker().getStats();
+                totalAdmittedFlows += st.totalSeen();
+                totalAdmittedTcp += st.admittedTcpFlows();
+                totalAdmittedUdp += st.admittedUdpFlows();
+                totalEvictedFlows += st.evictedCount();
+                totalStalePurgedFlows += st.stalePurgedCount();
+                for (packetanalyzer.rules.BlockReason.Type t : packetanalyzer.rules.BlockReason.Type.values()) {
+                    ruleDrops.put(t, ruleDrops.get(t) + ctx.getRuleDrops(t));
+                }
+            }
+
+            int activeCount = compositeFlowRegistry.getActiveCount();
+            int activeTcp = compositeFlowRegistry.getActiveTcpCount();
+            int activeUdp = compositeFlowRegistry.getActiveUdpCount();
+            int activeClassified = compositeFlowRegistry.getActiveClassifiedCount();
+            int activeUnclassified = compositeFlowRegistry.getActiveUnclassifiedCount();
+            double classRatio = activeCount > 0 ? ((double) activeClassified / activeCount) : 0.0;
+
+            Map<String, Integer> appDistribution = new java.util.LinkedHashMap<>();
+            for (packetanalyzer.model.ConnectionSnapshot snap : compositeFlowRegistry.getAllSnapshots()) {
+                String app = snap.appType().getDisplayName();
+                appDistribution.put(app, appDistribution.getOrDefault(app, 0) + 1);
+            }
+
+            diagnosticsReport = new EngineDiagnosticsReport(
+                isConservationSatisfied,
+                totalInput,
+                corrupt,
+                nonFlow,
+                routed,
+                processedCount,
+                aggregated.getForwardedPackets(),
+                droppedPacketsCount(aggregated),
+                corruptL2HeaderPackets,
+                unsupportedEtherTypePackets,
+                invalidIpv4HeaderPackets,
+                unsupportedL4ProtocolPackets,
+                truncatedL4HeaderPackets,
+                workerDispatched,
+                workerProcessed,
+                cv,
+                queueSaturations,
+                queueBlocked,
+                idleEpisodes,
+                idleNanos,
+                Optional.of(inFlightSaturationCount),
+                Optional.of(inFlightBlockedNanos),
+                activeCount,
+                activeTcp,
+                activeUdp,
+                activeClassified,
+                activeUnclassified,
+                classRatio,
+                totalAdmittedFlows,
+                totalAdmittedTcp,
+                totalAdmittedUdp,
+                totalEvictedFlows,
+                totalStalePurgedFlows,
+                appDistribution,
+                ruleDrops
+            );
+        }
+
         return new EngineResult(
             totalInput,
             routed,
@@ -422,15 +699,22 @@ public class ConcurrentDpiEngine implements AutoCloseable {
             corrupt,
             processedCount,
             aggregated.getForwardedPackets(),
-            aggregated.getDroppedPackets(),
+            droppedPacketsCount(aggregated),
             writtenPackets,
             elapsedMillis,
             aggregated,
             compositeFlowRegistry,
             collectedResults,
             unprocessedJobs,
-            effectiveOutputPath
+            effectiveOutputPath,
+            latencyReport,
+            memoryReport,
+            diagnosticsReport
         );
+    }
+
+    private static long droppedPacketsCount(DpiStatistics aggregated) {
+        return aggregated != null ? aggregated.getDroppedPackets() : 0;
     }
 
     private void handleWriterFailure(Throwable t) {
@@ -479,7 +763,9 @@ public class ConcurrentDpiEngine implements AutoCloseable {
                 completion.releasePermit();
             }
         } finally {
-            // Clean termination
+            if (config.trackMemory()) {
+                this.drainerThreadAllocatedBytes = packetanalyzer.benchmark.MemoryProfiler.getCurrentThreadAllocatedBytes();
+            }
         }
     }
 

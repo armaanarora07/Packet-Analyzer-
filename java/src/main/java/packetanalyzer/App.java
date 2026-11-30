@@ -31,6 +31,13 @@ public class App {
             System.exit(1);
         }
 
+        for (String arg : args) {
+            if ("--benchmark".equals(arg)) {
+                packetanalyzer.benchmark.BenchmarkRunner.main(args);
+                return;
+            }
+        }
+
         String inputFile = args[0];
         String outputFile = null;
         int packetLimit = -1;
@@ -225,6 +232,9 @@ public class App {
               --rules <file>          Load blocking rules from file
               --limit <n>             Limit processing to n packets
               --verbose, -v           Print real-time packet-by-packet logs
+              --benchmark             Run reproducible DPI benchmark suite (Sequential vs Concurrent)
+                                        Options: --packets, --warmup, --iterations, --workers,
+                                                 --mode <IN_MEMORY|FILE_IO>, --rules-scenario, --json-out
               --help, -h              Display this help message
 
             Supported Application Categories:

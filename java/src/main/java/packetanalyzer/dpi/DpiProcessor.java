@@ -90,6 +90,7 @@ public final class DpiProcessor {
 
         if (conn.getState() == ConnectionState.BLOCKED) {
             action = PacketAction.DROP;
+            reason = conn.getBlockReason();
         } else {
             Optional<BlockReason> blockReason = context.getRuleManager().shouldBlock(
                 parsed.getSrcIp(),
@@ -99,15 +100,18 @@ public final class DpiProcessor {
             );
 
             if (blockReason.isPresent()) {
-                conn.block();
-                action = PacketAction.DROP;
                 reason = blockReason.get();
+                conn.block(reason);
+                action = PacketAction.DROP;
             }
         }
 
         // 7. Statistics Disposition
         if (action == PacketAction.DROP) {
             context.getStatistics().recordDropped();
+            if (reason != null && reason.type() != null) {
+                context.recordRuleDrop(reason.type());
+            }
         } else {
             context.getStatistics().recordForwarded();
         }

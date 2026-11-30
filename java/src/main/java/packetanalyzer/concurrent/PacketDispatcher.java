@@ -37,6 +37,7 @@ public class PacketDispatcher {
     private final WorkerRouter router;
     private final List<BoundedQueue<PacketJob>> workerQueues;
     private final AtomicLong sequenceCounter;
+    private final long[] workerDispatchedPackets;
     private volatile boolean closed;
 
     /**
@@ -64,6 +65,7 @@ public class PacketDispatcher {
         }
         this.workerQueues = Collections.unmodifiableList(new ArrayList<>(workerQueues));
         this.sequenceCounter = new AtomicLong(0);
+        this.workerDispatchedPackets = new long[workerQueues.size()];
         this.closed = false;
     }
 
@@ -77,6 +79,7 @@ public class PacketDispatcher {
      */
     public DispatchResult dispatch(RawPacket raw) throws InterruptedException {
         Objects.requireNonNull(raw, "raw packet cannot be null");
+        long dispatchNanos = System.nanoTime();
         long seq = sequenceCounter.getAndIncrement();
 
         if (closed) {
@@ -91,16 +94,17 @@ public class PacketDispatcher {
         ParsedPacket parsed = optParsed.get();
         Optional<FiveTuple> optTuple = parsed.getFiveTuple();
         if (optTuple.isEmpty()) {
-            PacketJob job = new PacketJob(seq, raw, parsed, null);
+            PacketJob job = new PacketJob(seq, raw, parsed, null, dispatchNanos);
             return new DispatchResult(seq, DispatchResult.DispatchStatus.SKIPPED_NON_FLOW, -1, job, raw);
         }
 
         CanonicalFlowKey flowKey = optTuple.get().toCanonical();
         int workerId = router.getWorkerIndex(flowKey);
-        PacketJob job = new PacketJob(seq, raw, parsed, flowKey);
+        PacketJob job = new PacketJob(seq, raw, parsed, flowKey, dispatchNanos);
 
         try {
             workerQueues.get(workerId).put(job);
+            workerDispatchedPackets[workerId]++;
             return new DispatchResult(seq, DispatchResult.DispatchStatus.ROUTED, workerId, job, raw);
         } catch (IllegalStateException e) {
             // Queue was closed while waiting
@@ -120,6 +124,7 @@ public class PacketDispatcher {
      */
     public DispatchResult dispatch(RawPacket raw, long timeout, TimeUnit unit) throws InterruptedException {
         Objects.requireNonNull(raw, "raw packet cannot be null");
+        long dispatchNanos = System.nanoTime();
         long seq = sequenceCounter.getAndIncrement();
 
         if (closed) {
@@ -134,16 +139,17 @@ public class PacketDispatcher {
         ParsedPacket parsed = optParsed.get();
         Optional<FiveTuple> optTuple = parsed.getFiveTuple();
         if (optTuple.isEmpty()) {
-            PacketJob job = new PacketJob(seq, raw, parsed, null);
+            PacketJob job = new PacketJob(seq, raw, parsed, null, dispatchNanos);
             return new DispatchResult(seq, DispatchResult.DispatchStatus.SKIPPED_NON_FLOW, -1, job, raw);
         }
 
         CanonicalFlowKey flowKey = optTuple.get().toCanonical();
         int workerId = router.getWorkerIndex(flowKey);
-        PacketJob job = new PacketJob(seq, raw, parsed, flowKey);
+        PacketJob job = new PacketJob(seq, raw, parsed, flowKey, dispatchNanos);
 
         boolean enqueued = workerQueues.get(workerId).offer(job, timeout, unit);
         if (enqueued) {
+            workerDispatchedPackets[workerId]++;
             return new DispatchResult(seq, DispatchResult.DispatchStatus.ROUTED, workerId, job, raw);
         } else {
             DispatchResult.DispatchStatus status = workerQueues.get(workerId).isClosed()
@@ -177,5 +183,9 @@ public class PacketDispatcher {
 
     public BoundedQueue<PacketJob> getWorkerQueue(int workerIndex) {
         return workerQueues.get(workerIndex);
+    }
+
+    public long[] getWorkerDispatchedPackets() {
+        return workerDispatchedPackets.clone();
     }
 }
