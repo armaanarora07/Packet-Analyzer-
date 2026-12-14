@@ -51,7 +51,7 @@ public final class DpiProcessor {
         // If packet has no 5-tuple (non-flow), default to FORWARD
         Optional<FiveTuple> optTuple = parsed.getFiveTuple();
         if (optTuple.isEmpty()) {
-            context.getStatistics().recordForwarded();
+            context.getStatistics().recordForwarded(rawLen);
             return new WorkerResult(seq, job, PacketAction.FORWARD, null);
         }
 
@@ -66,15 +66,19 @@ public final class DpiProcessor {
             updateTcpState(conn, parsed.getTcpHeader().get());
         }
 
-        // 4. L7 Payload Inspection
+        // 4. L7 Payload Inspection (skip blocked or closed connections)
         if (parsed.getPayloadLength() > 0 &&
+            conn.getState() != ConnectionState.BLOCKED &&
+            conn.getState() != ConnectionState.CLOSED &&
             (conn.getAppType() == AppType.UNKNOWN || conn.getAppType() == AppType.HTTPS || conn.getAppType() == AppType.HTTP) &&
             conn.getSni().isEmpty()) {
             inspectPayload(parsed, conn, context.getConnectionTracker());
         }
 
         // 5. Fallback port classification
-        if (conn.getAppType() == AppType.UNKNOWN) {
+        if (conn.getAppType() == AppType.UNKNOWN &&
+            conn.getState() != ConnectionState.BLOCKED &&
+            conn.getState() != ConnectionState.CLOSED) {
             if (parsed.getDestPort() == 443 || parsed.getSrcPort() == 443) {
                 conn.setAppType(AppType.HTTPS);
             } else if (parsed.getDestPort() == 80 || parsed.getSrcPort() == 80) {
@@ -108,12 +112,12 @@ public final class DpiProcessor {
 
         // 7. Statistics Disposition
         if (action == PacketAction.DROP) {
-            context.getStatistics().recordDropped();
+            context.getStatistics().recordDropped(rawLen);
             if (reason != null && reason.type() != null) {
                 context.recordRuleDrop(reason.type());
             }
         } else {
-            context.getStatistics().recordForwarded();
+            context.getStatistics().recordForwarded(rawLen);
         }
 
         return new WorkerResult(seq, job, action, reason);
@@ -136,7 +140,7 @@ public final class DpiProcessor {
             Optional<String> sniOpt = SniExtractor.extract(rawData, offset, length);
             if (sniOpt.isPresent()) {
                 String sni = sniOpt.get();
-                AppType app = ApplicationClassifier.classifyFromDomain(sni);
+                AppType app = ApplicationClassifier.classifyFromDomain(sni, AppType.HTTPS);
                 connectionTracker.classifyConnection(conn, app, sni);
                 return;
             }
@@ -147,7 +151,7 @@ public final class DpiProcessor {
             Optional<String> hostOpt = HttpHostExtractor.extract(rawData, offset, length);
             if (hostOpt.isPresent()) {
                 String host = hostOpt.get();
-                AppType app = ApplicationClassifier.classifyFromDomain(host);
+                AppType app = ApplicationClassifier.classifyFromDomain(host, AppType.HTTP);
                 connectionTracker.classifyConnection(conn, app, host);
                 return;
             }
@@ -164,6 +168,7 @@ public final class DpiProcessor {
 
     /**
      * Updates TCP connection lifecycle state from header flags.
+     * Preserves {@link ConnectionState#BLOCKED} so FIN/RST packets cannot bypass policy enforcement.
      */
     public static void updateTcpState(Connection conn, TcpHeader tcp) {
         if (tcp.isSyn()) {
@@ -174,21 +179,21 @@ public final class DpiProcessor {
             }
         }
 
-        if (conn.isSynSeen() && conn.isSynAckSeen() && tcp.isAck()) {
+        if (tcp.isFin()) {
+            conn.setFinSeen(true);
+        }
+
+        if (conn.getState() == ConnectionState.BLOCKED) {
+            return;
+        }
+
+        if (conn.isSynSeen() && conn.isSynAckSeen() && tcp.isAck() && !tcp.isSyn()) {
             if (conn.getState() == ConnectionState.NEW) {
                 conn.setState(ConnectionState.ESTABLISHED);
             }
         }
 
-        if (tcp.isFin()) {
-            conn.setFinSeen(true);
-        }
-
-        if (tcp.isRst()) {
-            conn.setState(ConnectionState.CLOSED);
-        }
-
-        if (conn.isFinSeen() && tcp.isAck()) {
+        if (tcp.isRst() || (conn.isFinSeen() && tcp.isAck())) {
             conn.setState(ConnectionState.CLOSED);
         }
     }

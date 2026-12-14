@@ -37,8 +37,10 @@ public final class JsonUtils {
         sb.append("  \"totalPackets\": ").append(stats.getTotalPackets()).append(",\n");
         sb.append("  \"totalBytes\": ").append(stats.getTotalBytes()).append(",\n");
         sb.append("  \"forwardedPackets\": ").append(stats.getForwardedPackets()).append(",\n");
+        sb.append("  \"forwardedBytes\": ").append(stats.getForwardedBytes()).append(",\n");
         sb.append("  \"droppedPackets\": ").append(stats.getDroppedPackets()).append(",\n");
-        sb.append("  \"dropRatePercent\": ").append(String.format(java.util.Locale.US, "%.2f", stats.getDropRate())).append(",\n");
+        sb.append("  \"droppedBytes\": ").append(stats.getDroppedBytes()).append(",\n");
+        sb.append("  \"dropRatePercent\": ").append(String.format(java.util.Locale.ROOT, "%.2f", stats.getDropRate())).append(",\n");
         sb.append("  \"tcpPackets\": ").append(stats.getTcpPackets()).append(",\n");
         sb.append("  \"udpPackets\": ").append(stats.getUdpPackets()).append(",\n");
         sb.append("  \"otherPackets\": ").append(stats.getOtherPackets()).append(",\n");
@@ -66,9 +68,10 @@ public final class JsonUtils {
 
         // Traffic summary
         sb.append("  \"traffic\": {\n");
-        sb.append("    \"forwardedBytes\": ").append(stats.getTotalBytes()).append(",\n"); // outbound observed
+        sb.append("    \"forwardedBytes\": ").append(stats.getForwardedBytes()).append(",\n");
+        sb.append("    \"droppedBytes\": ").append(stats.getDroppedBytes()).append(",\n");
         sb.append("    \"blockedTraffic\": ").append(stats.getDroppedPackets()).append(",\n");
-        sb.append("    \"dropRate\": ").append(String.format(java.util.Locale.US, "%.2f", stats.getDropRate())).append("\n");
+        sb.append("    \"dropRate\": ").append(String.format(java.util.Locale.ROOT, "%.2f", stats.getDropRate())).append("\n");
         sb.append("  }\n");
         sb.append("}");
 

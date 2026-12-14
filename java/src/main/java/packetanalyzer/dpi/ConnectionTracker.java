@@ -104,10 +104,16 @@ public class ConnectionTracker implements FlowRegistry {
      * Sets the classified application type and SNI hostname.
      */
     public synchronized void classifyConnection(Connection conn, AppType app, String sni) {
-        if (conn != null && conn.getState() != ConnectionState.CLASSIFIED) {
+        if (conn != null
+                && !conn.isClassified()
+                && conn.getState() != ConnectionState.CLASSIFIED
+                && conn.getState() != ConnectionState.BLOCKED
+                && conn.getState() != ConnectionState.CLOSED) {
             conn.classify(app, sni);
-            classifiedCount++;
-            activeClassifiedFlows++;
+            if (conn.isClassified()) {
+                classifiedCount++;
+                activeClassifiedFlows++;
+            }
         }
     }
 
@@ -157,8 +163,8 @@ public class ConnectionTracker implements FlowRegistry {
             } else if (tuple.getProtocol() == 17) {
                 activeUdpFlows--;
             }
-            if (removed != null && removed.getState() == ConnectionState.CLASSIFIED) {
-                activeClassifiedFlows--;
+            if (removed != null && (removed.isClassified() || removed.getState() == ConnectionState.CLASSIFIED)) {
+                activeClassifiedFlows = Math.max(0, activeClassifiedFlows - 1);
             }
         }
         return toRemove.size();
@@ -185,8 +191,8 @@ public class ConnectionTracker implements FlowRegistry {
             } else if (oldestKey.getProtocol() == 17) {
                 activeUdpFlows--;
             }
-            if (oldestConn != null && oldestConn.getState() == ConnectionState.CLASSIFIED) {
-                activeClassifiedFlows--;
+            if (oldestConn != null && (oldestConn.isClassified() || oldestConn.getState() == ConnectionState.CLASSIFIED)) {
+                activeClassifiedFlows = Math.max(0, activeClassifiedFlows - 1);
             }
         }
     }

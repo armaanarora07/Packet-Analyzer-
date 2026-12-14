@@ -127,4 +127,33 @@ class BenchmarkReportMemoryFormatTest {
         assertTrue(json.contains("\"samplerTerminationStatus\": \"CLEAN\""));
         assertTrue(json.contains("\"Eden\": 28.61"));
     }
+
+    @Test
+    @DisplayName("JSON serialization remains locale-independent under comma-decimal locales")
+    void testJsonSerializationUnderCommaDecimalLocale() {
+        java.util.Locale original = java.util.Locale.getDefault();
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY);
+
+            BenchmarkConfig config = BenchmarkConfig.defaultConfig();
+            IterationRecord rec = new IterationRecord(
+                1, 512_345_000L, 450_123_000L, 10_485_760L,
+                1000, 500_000, 950, 50, 800, 150, 50, 100,
+                Collections.emptyMap(), null, null
+            );
+
+            BenchmarkResult seq = BenchmarkResult.aggregate("Sequential", 0, List.of(rec), 0.0);
+            BenchmarkResult conc = BenchmarkResult.aggregate("Concurrent-2", 2, List.of(rec), 512.345);
+            BenchmarkReport report = new BenchmarkReport(config, List.of(seq, conc));
+
+            String json = report.toJson();
+            assertTrue(json.contains("\"speedup\": 1.000"), "Speedup must use dot decimal separator");
+            assertTrue(json.contains("\"efficiency\": 0.500"), "Efficiency must use dot decimal separator");
+            assertTrue(json.contains("\"mean\": 512.345"), "wallClockMillis mean must use dot decimal separator");
+            assertFalse(json.contains("512,345"), "Comma decimal separator must never appear in JSON numbers");
+            assertFalse(json.contains("\"speedup\": 1,000"), "Comma decimal separator must never appear in speedup");
+        } finally {
+            java.util.Locale.setDefault(original);
+        }
+    }
 }

@@ -7,7 +7,9 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Embedded HTTP Server built on JDK's built-in {@link HttpServer}.
@@ -22,6 +24,7 @@ public class ApiServer {
     private final DpiStatsService statsService;
     private final int requestedPort;
     private HttpServer server;
+    private ExecutorService executor;
     private int actualPort;
     private boolean running = false;
 
@@ -52,8 +55,9 @@ public class ApiServer {
         // Register Static Dashboard Handler
         server.createContext("/", new DashboardHandler());
 
-        // Default thread executor for handling requests
-        server.setExecutor(Executors.newFixedThreadPool(6));
+        // Managed thread pool for handling requests
+        executor = Executors.newFixedThreadPool(6);
+        server.setExecutor(executor);
         server.start();
         running = true;
 
@@ -61,15 +65,38 @@ public class ApiServer {
     }
 
     /**
-     * Stops the HTTP server immediately.
+     * Stops the HTTP server and shuts down its request executor cleanly.
      */
     public synchronized void stop() {
-        if (!running || server == null) {
+        if (!running && server == null && executor == null) {
             return;
         }
-        server.stop(0);
-        running = false;
+        try {
+            if (server != null) {
+                server.stop(0);
+                server = null;
+            }
+        } finally {
+            if (executor != null) {
+                executor.shutdown();
+                try {
+                    if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
+                        executor.shutdownNow();
+                    }
+                } catch (InterruptedException e) {
+                    executor.shutdownNow();
+                    Thread.currentThread().interrupt();
+                } finally {
+                    executor = null;
+                }
+            }
+            running = false;
+        }
         logger.info("DPI REST API Server stopped");
+    }
+
+    ExecutorService getExecutor() {
+        return executor;
     }
 
     public int getPort() {

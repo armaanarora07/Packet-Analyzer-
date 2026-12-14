@@ -415,8 +415,8 @@ public class BenchmarkReport {
             sb.append("    {\n");
             sb.append("      \"target\": \"").append(escapeJson(r.targetName())).append("\",\n");
             sb.append("      \"workers\": ").append(r.workerCount()).append(",\n");
-            sb.append("      \"speedup\": ").append(String.format("%.3f", r.speedup())).append(",\n");
-            sb.append("      \"efficiency\": ").append(String.format("%.3f", r.scalingEfficiency())).append(",\n");
+            sb.append("      \"speedup\": ").append(String.format(Locale.ROOT, "%.3f", r.speedup())).append(",\n");
+            sb.append("      \"efficiency\": ").append(String.format(Locale.ROOT, "%.3f", r.scalingEfficiency())).append(",\n");
             sb.append("      \"totalPackets\": ").append(r.totalPackets()).append(",\n");
             sb.append("      \"forwardedPackets\": ").append(r.forwardedPackets()).append(",\n");
             sb.append("      \"droppedPackets\": ").append(r.droppedPackets()).append(",\n");
@@ -435,35 +435,35 @@ public class BenchmarkReport {
             sb.append("},\n");
 
             sb.append("      \"wallClockMillis\": {\n");
-            sb.append("        \"mean\": ").append(String.format("%.3f", r.wallClockMillis().mean())).append(",\n");
-            sb.append("        \"median\": ").append(String.format("%.3f", r.wallClockMillis().median())).append(",\n");
-            sb.append("        \"min\": ").append(String.format("%.3f", r.wallClockMillis().min())).append(",\n");
-            sb.append("        \"max\": ").append(String.format("%.3f", r.wallClockMillis().max())).append(",\n");
-            sb.append("        \"stddev\": ").append(String.format("%.3f", r.wallClockMillis().stddev())).append("\n");
+            sb.append("        \"mean\": ").append(String.format(Locale.ROOT, "%.3f", r.wallClockMillis().mean())).append(",\n");
+            sb.append("        \"median\": ").append(String.format(Locale.ROOT, "%.3f", r.wallClockMillis().median())).append(",\n");
+            sb.append("        \"min\": ").append(String.format(Locale.ROOT, "%.3f", r.wallClockMillis().min())).append(",\n");
+            sb.append("        \"max\": ").append(String.format(Locale.ROOT, "%.3f", r.wallClockMillis().max())).append(",\n");
+            sb.append("        \"stddev\": ").append(String.format(Locale.ROOT, "%.3f", r.wallClockMillis().stddev())).append("\n");
             sb.append("      },\n");
 
             sb.append("      \"cumulativeCpuMillis\": {\n");
-            sb.append("        \"mean\": ").append(String.format("%.3f", r.cpuMillis().mean())).append(",\n");
-            sb.append("        \"median\": ").append(String.format("%.3f", r.cpuMillis().median())).append(",\n");
-            sb.append("        \"min\": ").append(String.format("%.3f", r.cpuMillis().min())).append(",\n");
-            sb.append("        \"max\": ").append(String.format("%.3f", r.cpuMillis().max())).append(",\n");
-            sb.append("        \"stddev\": ").append(String.format("%.3f", r.cpuMillis().stddev())).append("\n");
+            sb.append("        \"mean\": ").append(String.format(Locale.ROOT, "%.3f", r.cpuMillis().mean())).append(",\n");
+            sb.append("        \"median\": ").append(String.format(Locale.ROOT, "%.3f", r.cpuMillis().median())).append(",\n");
+            sb.append("        \"min\": ").append(String.format(Locale.ROOT, "%.3f", r.cpuMillis().min())).append(",\n");
+            sb.append("        \"max\": ").append(String.format(Locale.ROOT, "%.3f", r.cpuMillis().max())).append(",\n");
+            sb.append("        \"stddev\": ").append(String.format(Locale.ROOT, "%.3f", r.cpuMillis().stddev())).append("\n");
             sb.append("      },\n");
 
             sb.append("      \"netHeapDeltaKb\": {\n");
-            sb.append("        \"mean\": ").append(String.format("%.2f", r.heapDeltaKb().mean())).append(",\n");
-            sb.append("        \"median\": ").append(String.format("%.2f", r.heapDeltaKb().median())).append(",\n");
-            sb.append("        \"min\": ").append(String.format("%.2f", r.heapDeltaKb().min())).append(",\n");
-            sb.append("        \"max\": ").append(String.format("%.2f", r.heapDeltaKb().max())).append(",\n");
-            sb.append("        \"stddev\": ").append(String.format("%.2f", r.heapDeltaKb().stddev())).append("\n");
+            sb.append("        \"mean\": ").append(String.format(Locale.ROOT, "%.2f", r.heapDeltaKb().mean())).append(",\n");
+            sb.append("        \"median\": ").append(String.format(Locale.ROOT, "%.2f", r.heapDeltaKb().median())).append(",\n");
+            sb.append("        \"min\": ").append(String.format(Locale.ROOT, "%.2f", r.heapDeltaKb().min())).append(",\n");
+            sb.append("        \"max\": ").append(String.format(Locale.ROOT, "%.2f", r.heapDeltaKb().max())).append(",\n");
+            sb.append("        \"stddev\": ").append(String.format(Locale.ROOT, "%.2f", r.heapDeltaKb().stddev())).append("\n");
             sb.append("      },\n");
 
             sb.append("      \"throughputPps\": {\n");
-            sb.append("        \"mean\": ").append(String.format("%.1f", r.throughputPps().mean())).append(",\n");
-            sb.append("        \"median\": ").append(String.format("%.1f", r.throughputPps().median())).append(",\n");
-            sb.append("        \"min\": ").append(String.format("%.1f", r.throughputPps().min())).append(",\n");
-            sb.append("        \"max\": ").append(String.format("%.1f", r.throughputPps().max())).append(",\n");
-            sb.append("        \"stddev\": ").append(String.format("%.1f", r.throughputPps().stddev())).append("\n");
+            sb.append("        \"mean\": ").append(String.format(Locale.ROOT, "%.1f", r.throughputPps().mean())).append(",\n");
+            sb.append("        \"median\": ").append(String.format(Locale.ROOT, "%.1f", r.throughputPps().median())).append(",\n");
+            sb.append("        \"min\": ").append(String.format(Locale.ROOT, "%.1f", r.throughputPps().min())).append(",\n");
+            sb.append("        \"max\": ").append(String.format(Locale.ROOT, "%.1f", r.throughputPps().max())).append(",\n");
+            sb.append("        \"stddev\": ").append(String.format(Locale.ROOT, "%.1f", r.throughputPps().stddev())).append("\n");
             sb.append("      },\n");
 
             sb.append("      \"throughputMBps\": {\n");

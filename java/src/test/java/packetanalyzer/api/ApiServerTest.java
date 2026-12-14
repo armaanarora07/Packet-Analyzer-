@@ -42,7 +42,7 @@ class ApiServerTest {
         conn.update(1400, true);
 
         stats.recordPacket(1400, true, false);
-        stats.recordForwarded();
+        stats.recordForwarded(1400);
         stats.setActiveConnections(1);
 
         // Port 0 binds to any available ephemeral port
@@ -76,6 +76,7 @@ class ApiServerTest {
         String body = response.body();
         assertThat(body).contains("\"totalPackets\": 1");
         assertThat(body).contains("\"forwardedPackets\": 1");
+        assertThat(body).contains("\"forwardedBytes\": 1400");
         assertThat(body).contains("\"droppedPackets\": 0");
         assertThat(body).contains("\"applicationDistribution\":");
         assertThat(body).contains("\"YouTube\": 1");
@@ -170,5 +171,48 @@ class ApiServerTest {
                 .build();
         HttpResponse<String> resNotFound = client.send(reqNotFound, HttpResponse.BodyHandlers.ofString());
         assertThat(resNotFound.statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void testShutdownAndRepeatedStartStopLifecycle() throws Exception {
+        DpiStatsService statsService = new DpiStatsService(new DpiStatistics(), new ConnectionTracker());
+        ApiServer lifecycleServer = new ApiServer(statsService, 0);
+
+        lifecycleServer.start();
+        assertThat(lifecycleServer.isRunning()).isTrue();
+        var firstExecutor = lifecycleServer.getExecutor();
+        assertThat(firstExecutor).isNotNull();
+        assertThat(firstExecutor.isShutdown()).isFalse();
+
+        // Repeated start while running is a no-op
+        lifecycleServer.start();
+        assertThat(lifecycleServer.getExecutor()).isSameAs(firstExecutor);
+
+        lifecycleServer.stop();
+        assertThat(lifecycleServer.isRunning()).isFalse();
+        assertThat(lifecycleServer.getExecutor()).isNull();
+        assertThat(firstExecutor.isShutdown()).isTrue();
+        assertThat(firstExecutor.isTerminated()).isTrue();
+
+        // Repeated stop is safe and idempotent
+        lifecycleServer.stop();
+        assertThat(lifecycleServer.isRunning()).isFalse();
+
+        // Restart allocates a fresh executor and serves requests
+        lifecycleServer.start();
+        var secondExecutor = lifecycleServer.getExecutor();
+        assertThat(secondExecutor).isNotNull().isNotSameAs(firstExecutor);
+        assertThat(lifecycleServer.isRunning()).isTrue();
+
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(lifecycleServer.getBaseUrl() + "/api/stats"))
+                .GET()
+                .build();
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+
+        lifecycleServer.stop();
+        assertThat(secondExecutor.isShutdown()).isTrue();
+        assertThat(secondExecutor.isTerminated()).isTrue();
     }
 }

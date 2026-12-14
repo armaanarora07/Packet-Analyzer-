@@ -15,12 +15,24 @@ public final class ApplicationClassifier {
     }
 
     /**
-     * Maps an extracted SNI or HTTP host to an {@link AppType}.
+     * Maps an extracted SNI or host to an {@link AppType}, defaulting unrecognized hosts to {@link AppType#HTTPS}.
      *
      * @param hostname Server name / domain string
      * @return Classified {@link AppType}
      */
     public static AppType classifyFromDomain(String hostname) {
+        return classifyFromDomain(hostname, AppType.HTTPS);
+    }
+
+    /**
+     * Maps an extracted SNI or HTTP host to an {@link AppType}, using {@code fallbackApp}
+     * when the hostname does not match a known application signature.
+     *
+     * @param hostname    Server name / domain string
+     * @param fallbackApp Default application type for unrecognized non-empty domains
+     * @return Classified {@link AppType}
+     */
+    public static AppType classifyFromDomain(String hostname, AppType fallbackApp) {
         if (hostname == null || hostname.trim().isEmpty()) {
             return AppType.UNKNOWN;
         }
@@ -150,8 +162,8 @@ public final class ApplicationClassifier {
             return AppType.CLOUDFLARE;
         }
 
-        // Default: If an SNI is present on TLS port, classify as HTTPS
-        return AppType.HTTPS;
+        // Default: Fallback to protocol-appropriate generic AppType (HTTPS for TLS SNI, HTTP for cleartext HTTP)
+        return fallbackApp != null ? fallbackApp : AppType.UNKNOWN;
     }
 
     /**

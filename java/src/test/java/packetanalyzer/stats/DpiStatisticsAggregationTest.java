@@ -12,12 +12,12 @@ class DpiStatisticsAggregationTest {
     void testMergeTwoStatisticsInstances() {
         DpiStatistics stats1 = new DpiStatistics();
         stats1.recordPacket(500, true, false);
-        stats1.recordForwarded();
+        stats1.recordForwarded(500);
         stats1.setActiveConnections(2);
 
         DpiStatistics stats2 = new DpiStatistics();
         stats2.recordPacket(700, false, true);
-        stats2.recordDropped();
+        stats2.recordDropped(700);
         stats2.setActiveConnections(3);
 
         stats1.merge(stats2);
@@ -27,7 +27,9 @@ class DpiStatisticsAggregationTest {
         assertThat(stats1.getTcpPackets()).isEqualTo(1);
         assertThat(stats1.getUdpPackets()).isEqualTo(1);
         assertThat(stats1.getForwardedPackets()).isEqualTo(1);
+        assertThat(stats1.getForwardedBytes()).isEqualTo(500);
         assertThat(stats1.getDroppedPackets()).isEqualTo(1);
+        assertThat(stats1.getDroppedBytes()).isEqualTo(700);
         assertThat(stats1.getActiveConnections()).isEqualTo(5);
     }
 

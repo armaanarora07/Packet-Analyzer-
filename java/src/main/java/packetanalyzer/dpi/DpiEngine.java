@@ -157,6 +157,12 @@ public class DpiEngine {
                 if (trackDiagnostics) {
                     corruptL2HeaderPackets++;
                 }
+                if (packetLimit > 0 && packetIndex >= packetLimit) {
+                    if (verbose) {
+                        System.out.println("\n(Stopped after reaching packet limit of " + packetLimit + ")");
+                    }
+                    break;
+                }
                 continue;
             }
 
@@ -168,7 +174,7 @@ public class DpiEngine {
             // DPI flow inspection requires IP and Transport headers
             if (!parsed.hasIp() || (!isTcp && !isUdp)) {
                 // Forward non-IP or non-TCP/UDP packets (e.g. ARP, ICMP)
-                statistics.recordForwarded();
+                statistics.recordForwarded(raw.getLength());
                 nonFlowCount++;
                 if (trackDiagnostics) {
                     packetanalyzer.model.PacketDiagnosticCategory cat = packetanalyzer.model.PacketDiagnosticCategory.categorize(raw, parsed);
@@ -203,16 +209,20 @@ public class DpiEngine {
                 updateTcpState(conn, parsed.getTcpHeader().get());
             }
 
-            // 2. Deep Packet Inspection & Payload Extraction
+            // 2. Deep Packet Inspection & Payload Extraction (skip blocked or closed connections)
             // If flow is not classified yet (or classified only as generic HTTPS/HTTP without SNI)
             if (parsed.getPayloadLength() > 0 &&
+                conn.getState() != ConnectionState.BLOCKED &&
+                conn.getState() != ConnectionState.CLOSED &&
                 (conn.getAppType() == AppType.UNKNOWN || conn.getAppType() == AppType.HTTPS || conn.getAppType() == AppType.HTTP) &&
                 conn.getSni().isEmpty()) {
                 inspectPayload(parsed, conn);
             }
 
             // Fallback port-based classification if payload didn't yield specific app
-            if (conn.getAppType() == AppType.UNKNOWN) {
+            if (conn.getAppType() == AppType.UNKNOWN &&
+                conn.getState() != ConnectionState.BLOCKED &&
+                conn.getState() != ConnectionState.CLOSED) {
                 if (parsed.getDestPort() == 443 || parsed.getSrcPort() == 443) {
                     conn.setAppType(AppType.HTTPS);
                 } else if (parsed.getDestPort() == 80 || parsed.getSrcPort() == 80) {
@@ -253,12 +263,12 @@ public class DpiEngine {
 
             // 4. Packet Disposition & Accounting
             if (action == PacketAction.DROP) {
-                statistics.recordDropped();
+                statistics.recordDropped(raw.getLength());
                 if (reason != null && reason.type() != null) {
                     ruleDrops[reason.type().ordinal()]++;
                 }
             } else {
-                statistics.recordForwarded();
+                statistics.recordForwarded(raw.getLength());
                 if (writer != null) {
                     writer.writePacket(raw);
                 }

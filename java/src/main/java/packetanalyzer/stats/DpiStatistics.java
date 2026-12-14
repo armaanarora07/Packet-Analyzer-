@@ -31,7 +31,9 @@ public class DpiStatistics {
     private long totalPackets;
     private long totalBytes;
     private long forwardedPackets;
+    private long forwardedBytes;
     private long droppedPackets;
+    private long droppedBytes;
     private long tcpPackets;
     private long udpPackets;
     private long otherPackets;
@@ -53,11 +55,25 @@ public class DpiStatistics {
     }
 
     public synchronized void recordForwarded() {
+        recordForwarded(0L);
+    }
+
+    public synchronized void recordForwarded(long bytes) {
         this.forwardedPackets++;
+        if (bytes > 0) {
+            this.forwardedBytes += bytes;
+        }
     }
 
     public synchronized void recordDropped() {
+        recordDropped(0L);
+    }
+
+    public synchronized void recordDropped(long bytes) {
         this.droppedPackets++;
+        if (bytes > 0) {
+            this.droppedBytes += bytes;
+        }
     }
 
     public synchronized void setActiveConnections(int activeConnections) {
@@ -76,8 +92,16 @@ public class DpiStatistics {
         return forwardedPackets;
     }
 
+    public long getForwardedBytes() {
+        return forwardedBytes;
+    }
+
     public long getDroppedPackets() {
         return droppedPackets;
+    }
+
+    public long getDroppedBytes() {
+        return droppedBytes;
     }
 
     public long getTcpPackets() {
@@ -105,7 +129,9 @@ public class DpiStatistics {
         copy.totalPackets = this.totalPackets;
         copy.totalBytes = this.totalBytes;
         copy.forwardedPackets = this.forwardedPackets;
+        copy.forwardedBytes = this.forwardedBytes;
         copy.droppedPackets = this.droppedPackets;
+        copy.droppedBytes = this.droppedBytes;
         copy.tcpPackets = this.tcpPackets;
         copy.udpPackets = this.udpPackets;
         copy.otherPackets = this.otherPackets;
@@ -125,7 +151,9 @@ public class DpiStatistics {
         this.totalPackets += snap.totalPackets;
         this.totalBytes += snap.totalBytes;
         this.forwardedPackets += snap.forwardedPackets;
+        this.forwardedBytes += snap.forwardedBytes;
         this.droppedPackets += snap.droppedPackets;
+        this.droppedBytes += snap.droppedBytes;
         this.tcpPackets += snap.tcpPackets;
         this.udpPackets += snap.udpPackets;
         this.otherPackets += snap.otherPackets;

@@ -282,6 +282,13 @@ public class ConcurrentDpiEngine implements AutoCloseable {
                 checkWriterFailures();
                 checkDrainerFailures();
 
+                if (config.packetLimit() > 0 && totalInput >= config.packetLimit()) {
+                    if (config.verbose()) {
+                        System.out.println("\n(Stopped after reaching packet limit of " + config.packetLimit() + ")");
+                    }
+                    break;
+                }
+
                 // Acquire permit from global in-flight window
                 if (config.trackDiagnostics()) {
                     if (!inFlightSemaphore.tryAcquire()) {
@@ -299,13 +306,6 @@ public class ConcurrentDpiEngine implements AutoCloseable {
                     raw = reader.readNextPacket();
                     if (raw == null) {
                         // Clean EOF reached
-                        break;
-                    }
-
-                    if (config.packetLimit() > 0 && totalInput >= config.packetLimit()) {
-                        if (config.verbose()) {
-                            System.out.println("\n(Stopped after reaching packet limit of " + config.packetLimit() + ")");
-                        }
                         break;
                     }
 
@@ -859,7 +859,7 @@ public class ConcurrentDpiEngine implements AutoCloseable {
         boolean isTcp = parsed != null && parsed.hasTcp();
         boolean isUdp = parsed != null && parsed.hasUdp();
         nonFlowCorruptStatistics.recordPacket(raw.getLength(), isTcp, isUdp);
-        nonFlowCorruptStatistics.recordForwarded();
+        nonFlowCorruptStatistics.recordForwarded(raw.getLength());
     }
 
     public DpiStatistics aggregateStatistics() {

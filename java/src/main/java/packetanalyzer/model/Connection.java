@@ -29,6 +29,7 @@ public final class Connection {
     private boolean synSeen;
     private boolean synAckSeen;
     private boolean finSeen;
+    private boolean classified;
 
     public Connection(FiveTuple tuple) {
         this.tuple = Objects.requireNonNull(tuple, "tuple cannot be null");
@@ -132,6 +133,10 @@ public final class Connection {
         this.finSeen = finSeen;
     }
 
+    public boolean isClassified() {
+        return classified;
+    }
+
     /**
      * Updates traffic volume and packet counts for this connection.
      */
@@ -148,13 +153,18 @@ public final class Connection {
 
     /**
      * Classifies the connection with an application type and optional SNI.
+     * Blocked or closed connections are not transitioned back to CLASSIFIED.
      */
     public void classify(AppType app, String detectedSni) {
-        if (this.state != ConnectionState.CLASSIFIED) {
+        if (!this.classified
+                && this.state != ConnectionState.CLASSIFIED
+                && this.state != ConnectionState.BLOCKED
+                && this.state != ConnectionState.CLOSED) {
             this.appType = app;
             if (detectedSni != null && !detectedSni.isEmpty()) {
                 this.sni = detectedSni;
             }
+            this.classified = true;
             this.state = ConnectionState.CLASSIFIED;
         }
     }
