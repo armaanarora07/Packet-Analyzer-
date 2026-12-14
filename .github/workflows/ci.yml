@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build & Test
@@ -28,4 +31,26 @@ jobs:
 
       - name: Build and Test with Maven
         working-directory: java
-        run: ./mvnw clean verify
+        run: ./mvnw -B clean verify
+
+      - name: Smoke test packaged shaded JAR
+        working-directory: java
+        run: java -jar target/packet-analyzer.jar ../test_dpi.pcap --engine concurrent --workers 2
+
+  docker:
+    name: Docker Build & Runtime
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t packet-analyzer:ci .
+
+      - name: Verify default CLI help in container
+        run: docker run --rm packet-analyzer:ci --help
+
+      - name: Smoke test concurrent processing in container
+        run: docker run --rm -v "${{ github.workspace }}:/data:ro" packet-analyzer:ci /data/test_dpi.pcap --engine concurrent --workers 2
