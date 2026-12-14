@@ -1,0 +1,39 @@
+# Version control and CI
+.git
+.github
+.gitignore
+
+# IDE and OS files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Maven build outputs and logs
+**/target/
+*.log
+**/*.log
+
+# Local and generated PCAP captures (preserve test_dpi.pcap needed for Maven tests)
+**/*.pcap
+!test_dpi.pcap
+
+# Temporary benchmark reports and profiling recordings
+**/*.jfr
+**/allocation-samples*.txt
+**/cpu-hotspots*.txt
+**/thread-parks*.txt
+**/benchmark*.json
+**/benchmark*.csv
+
+# Legacy C++ sources, docs, and helper scripts not needed to build the Java JAR
+docs/
+src/
+include/
+CMakeLists.txt
+dpi_engine
+WINDOWS_SETUP.md
+generate_test_pcap.py
+README.md
+java/dashboard/
