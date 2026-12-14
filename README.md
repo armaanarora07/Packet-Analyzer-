@@ -2,9 +2,9 @@
 
 ![Java](https://img.shields.io/badge/Java-17%2B-blue.svg)
 
-A modular Deep Packet Inspection (DPI) and network traffic analysis engine written in Java 17+. The system operates on PCAP network captures, dissects protocol layers (Ethernet II, IPv4, TCP, UDP), tracks stateful bidirectional conversational flows, performs cleartext Layer-7 application classification (TLS SNI, HTTP Host, DNS queries, QUIC), and enforces security policies with binary PCAP output generation.
+A modular Deep Packet Inspection (DPI) and network traffic analysis engine written in Java 17+. The system processes offline PCAP network captures, dissects protocol layers (Ethernet II, IPv4, TCP, UDP), tracks stateful bidirectional conversational flows, performs cleartext Layer-7 application classification (TLS SNI, HTTP Host, DNS queries), and enforces security policies with binary PCAP output generation.
 
-The project features dual execution engines: a deterministic **sequential baseline engine** (`DpiEngine`) and a **multi-threaded pipeline engine** (`ConcurrentDpiEngine`) with flow-affinity routing, bounded worker queues, global backpressure, and monotonic packet resequencing. It includes an embedded HTTP REST API and web dashboard, alongside a reproducible benchmarking, latency measurement, and diagnostics framework.
+The project features dual execution engines exposed through a unified CLI: a deterministic **sequential baseline engine** (`DpiEngine`) and a **multi-threaded pipeline engine** (`ConcurrentDpiEngine`) with flow-affinity routing, bounded worker queues, global backpressure, and monotonic packet resequencing. It also provides SLF4J Simple operational logging, an embedded HTTP REST API (`/api/stats`, `/api/flows`, `/health`, and Prometheus `/metrics`) with a static web dashboard, a multi-stage non-root Docker image, GitHub Actions CI/CD validation, and a reproducible benchmarking and diagnostics framework.
 
 ---
 
@@ -31,11 +31,14 @@ The project features dual execution engines: a deterministic **sequential baseli
   - [Prerequisites](#prerequisites)
   - [Building the Project](#building-the-project)
 - [CLI Usage and Examples](#cli-usage-and-examples)
-  - [1. Basic PCAP Inspection](#1-basic-pcap-inspection)
+  - [CLI Options Reference](#cli-options-reference)
+  - [1. Sequential and Concurrent PCAP Inspection](#1-sequential-and-concurrent-pcap-inspection)
   - [2. Rule Enforcement & Filtered PCAP Export](#2-rule-enforcement--filtered-pcap-export)
-  - [3. Web Dashboard & Embedded REST API](#3-web-dashboard--embedded-rest-api)
+  - [3. Embedded REST API, Web Dashboard & Prometheus Metrics](#3-embedded-rest-api-web-dashboard--prometheus-metrics)
   - [4. Reproducible Benchmark Execution](#4-reproducible-benchmark-execution)
-- [Testing & Verification](#testing--verification)
+- [Docker Usage](#docker-usage)
+- [Logging, Testing & CI/CD](#logging-testing--cicd)
+- [Repository Structure](#repository-structure)
 - [Current Scope & Limitations](#current-scope--limitations)
 - [Project Roadmap](#project-roadmap)
 
@@ -43,23 +46,22 @@ The project features dual execution engines: a deterministic **sequential baseli
 
 ## Key Features
 
-- **Layer-by-Layer Protocol Dissection:** Custom binary decoders for Ethernet II frames, IPv4 headers (handling variable IHL, TTL, and flags), TCP segments (sequence/ACK numbers, window size, flags), and UDP datagrams.
-- **Stateful Bidirectional Flow Tracking:** Tracks conversation lifecycles (`NEW`, `ESTABLISHED`, `CLASSIFIED`, `CLOSED`) using immutable `FiveTuple` representations, ensuring forward and reverse flows correlate to a single logical session.
+- **Layer-by-Layer Protocol Dissection:** Custom binary decoders for Ethernet II frames, IPv4 headers (IPv4-only; variable IHL, TTL, flags, and fragment offset), TCP segments (sequence/ACK numbers, data offset, flags, window size), and UDP datagrams. Non-IPv4 and non-TCP/UDP frames pass through as uninspected non-flow packets.
+- **Stateful Bidirectional Flow Tracking:** Tracks conversation lifecycles (`NEW`, `ESTABLISHED`, `CLASSIFIED`, `BLOCKED`, `CLOSED`) using immutable `FiveTuple` representations, ensuring forward and reverse packets correlate to a single logical session while keeping `BLOCKED` enforced across subsequent FIN/RST packets.
 - **Cleartext Deep Packet Inspection (DPI):**
-  - **TLS SNI Extraction:** Parses TLS 1.2/1.3 Client Hello handshakes to extract Server Name Indication (SNI) hostnames without decryption.
-  - **HTTP Host Identification:** Extracts cleartext `Host:` headers from HTTP/1.x requests.
-  - **DNS Query Extraction:** Decodes question sections from UDP port 53 packets.
-  - **QUIC Handshake Inspection:** Detects QUIC Initial packets and extracts client SNI.
-  - **Application Classifier:** Maps hostnames and ports to 17+ service signatures (Google, YouTube, Facebook, Netflix, Amazon, Apple, TikTok, Spotify, Discord, GitHub, Cloudflare, etc.).
-- **Rule Enforcement & Policy Filtering:** Blocks traffic based on Source IP, Destination Port, Application Type, or Wildcard Domains (e.g. `*.tiktok.com`), generating filtered binary PCAPs of permitted traffic.
+  - **TLS SNI Extraction:** Extracts Server Name Indication (SNI) hostnames from supported TLS Client Hello handshakes without decryption.
+  - **HTTP Host Identification:** Extracts cleartext `Host:` headers from HTTP requests; unrecognized cleartext hosts classify as `HTTP` rather than falling back to `HTTPS`.
+  - **DNS Query Extraction:** Decodes question sections from port 53 UDP traffic.
+  - **Application Classifier:** Maps hostnames and fallback ports to 17 named service categories (`Google`, `YouTube`, `Facebook`, `Instagram`, `Twitter/X`, `Netflix`, `Amazon`, `Microsoft`, `Apple`, `WhatsApp`, `Telegram`, `TikTok`, `Spotify`, `Zoom`, `Discord`, `GitHub`, `Cloudflare`) alongside generic `HTTP`, `HTTPS`, `DNS`, and `TLS`.
+- **Rule Enforcement & Policy Filtering:** Blocks traffic by Source IP, Destination Port, Application Type, or Wildcard Domains (e.g. `*.tiktok.com`), loaded via CLI flags or rules files, emitting filtered binary PCAPs of forwarded traffic.
 - **Concurrent Processing Engine (`ConcurrentDpiEngine`):**
   - Deterministic flow-affinity dispatching pinning connections to dedicated workers via hash-based flow partitioning.
   - Thread-confined `WorkerContext` avoiding shared flow-table locking through partitioned, worker-local connection state.
   - Bounded input queues per worker with cumulative saturation tracking.
-  - Global counting semaphore enforcing in-flight memory boundaries.
+  - Global counting semaphore enforcing in-flight memory boundaries (`maxInFlightPackets()`).
   - Monotonic `PacketResequencer` restoring arrival packet order for PCAP writes.
 - **Performance & Diagnostics Suite:** Built-in benchmarking framework (`BenchmarkSuite`), custom logarithmic latency histograms (`LatencyHistogram`), JVM heap & GC allocation profilers (`MemoryProfiler`, `DpiMemorySampler`), and packet conservation diagnostics (`EngineDiagnosticsReport`).
-- **Zero-Dependency Web UI & API:** Built-in dashboard (HTML5/CSS3/Vanilla JS) and JSON REST API (`/api/stats`, `/api/flows`) powered exclusively by the JDK's embedded `HttpServer`.
+- **Operational Observability & Packaging:** Zero-dependency REST API (`/api/stats`, `/api/flows`, `/health`), Prometheus `0.0.4` `/metrics` exposition, static Web Dashboard, SLF4J Simple operational logging (`simplelogger.properties`), multi-stage non-root Docker image, and two-job GitHub Actions CI.
 
 ---
 
@@ -96,7 +98,7 @@ flowchart TD
     end
 
     subgraph Observability ["3. Observability & Reporting"]
-        G --> P["DpiStatistics & REST API / Dashboard<br/>(/api/stats, /api/flows)"]
+        G --> P["DpiStatistics & REST API / Dashboard<br/>(/api/stats, /api/flows, /health, /metrics)"]
         M --> P
         N --> Q["EngineDiagnosticsReport & Telemetry<br/>(Latency, Memory, Conservation)"]
     end
@@ -112,7 +114,7 @@ The concurrent engine is engineered around flow affinity, thread isolation, and 
 flowchart LR
     subgraph Producer ["Producer Thread (Dispatcher)"]
         PcapIn["PCAP Packets"] --> Dissect["PacketParser"]
-        Dissect --> SemCheck{"Global In-Flight Semaphore<br/>(EngineConfig inFlightLimit)"}
+        Dissect --> SemCheck{"Global In-Flight Semaphore<br/>(EngineConfig maxInFlightPackets)"}
         SemCheck -->|"Acquire Permit"| Route["WorkerRouter<br/>(hash(FlowKey) % N)"]
         SemCheck -.->|"Limit Reached<br/>Blocks Producer"| Backpressure["Backpressure Saturation"]
     end
@@ -157,7 +159,7 @@ Each worker thread executes within an isolated `WorkerContext`. Each context own
 
 ### 4. Bounded Queues & Backpressure Management
 Workers consume from dedicated `BoundedQueue<PacketJob>` instances:
-- **Two-Tier Backpressure:** If a worker queue fills up, the dispatcher thread blocks on the queue's internal condition. Additionally, a global counting semaphore (`EngineConfig.inFlightLimit()`) restricts total unretired packets across the entire system.
+- **Two-Tier Backpressure:** If a worker queue fills up, the dispatcher thread blocks on the queue's internal condition. Additionally, a global counting semaphore (`EngineConfig.maxInFlightPackets()`) restricts total unretired packets across the entire system.
 - **Accurate Saturation Accounting:** `BoundedQueue` increments saturation counters and tracks cumulative blocked durations strictly when the producer actually waits.
 
 ### 5. Ordered Packet Resequencing
@@ -236,120 +238,236 @@ Using Java Flight Recorder (`jfr`), hot-path allocation sources were identified 
 ## Getting Started
 
 ### Prerequisites
-- **Java Development Kit (JDK):** Version 17 or higher (tested on OpenJDK 17 and JDK 23).
-- **Maven:** Version 3.8+ (or use the included Maven Wrapper).
+- **Java Development Kit (JDK):** Version 17 or higher (tested on OpenJDK 17 / Eclipse Temurin 17 and JDK 23).
+- **Maven:** Version 3.8+ (or use the included Maven Wrapper targeting Maven 3.9.9). No system `libpcap` installation is required for offline PCAP processing (`DefaultPcapReader` uses pure Java I/O).
+- **Docker (Optional):** Docker 20+ for multi-stage container builds and containerized execution.
 
 ### Building the Project
-Navigate to the `java` directory and compile using the Maven Wrapper:
+Navigate to the `java` directory and build using the Maven Wrapper:
 
 #### Windows (PowerShell)
 ```powershell
 cd java
-.\mvnw.cmd clean test package
+.\mvnw.cmd clean verify
 ```
 
 #### Linux / macOS
 ```bash
 cd java
 chmod +x mvnw
-./mvnw clean test package
+./mvnw clean verify
 ```
 
-The build executes the automated test suite and produces the standalone executable JAR:
+The build compiles the code, executes the full JUnit 5 test suite, and packages the self-contained shaded executable JAR:
 `java/target/packet-analyzer.jar`
 
 ---
 
 ## CLI Usage and Examples
 
-All CLI commands are executed from the `java` directory.
+Commands below assume the `java` directory as the working directory (or adjust the paths when running from the repository root).
 
-### 1. Basic PCAP Inspection
-Analyze a PCAP file and output traffic summaries and application classifications to standard output:
-```bash
-java -jar target/packet-analyzer.jar ../test_dpi.pcap
+### CLI Options Reference
+
+| Option / Argument | Description |
+|---|---|
+| `<input.pcap>` | Required source PCAP file to inspect (first positional argument). |
+| `[output.pcap \| packet_limit]` | Optional second positional argument: integer sets a packet limit, otherwise treated as output PCAP path. |
+| `--engine <sequential\|concurrent>` | Selects execution engine (`sequential` is default). |
+| `--workers <n>` | Worker thread count (positive integer; requires `--engine concurrent`). |
+| `--queue-capacity <n>` | Bounded queue capacity per worker (positive integer; requires `--engine concurrent`). |
+| `--block-ip <ip>` | Blocks packets originating from the specified source IP. |
+| `--block-app <app>` | Blocks traffic classified as `<app>` (e.g. `YouTube`, `TikTok`). |
+| `--block-domain <pattern>` | Blocks domains matching exact or wildcard pattern (e.g. `*.tiktok.com`). |
+| `--block-port <port>` | Blocks destination TCP/UDP port (`1`–`65535`). |
+| `--rules <file>` | Loads blocking rules from a rules file. |
+| `--limit <n>` | Stops inspection after `n` packets. |
+| `--server [port]` (aliases: `--dashboard`, `--serve`) | Starts the embedded HTTP server after batch processing completes (default port: `8080`). |
+| `--port <port>`, `-p <port>` | Enables the HTTP server on the specified port (`1`–`65535`). |
+| `--verbose`, `-v` | Logs `[BLOCKED]` packet events during processing. |
+| `--benchmark` | Runs the M2 reproducible benchmarking suite (`BenchmarkRunner`). |
+| `--help`, `-h` | Prints CLI usage and exits with status `0`. |
+
+### 1. Sequential and Concurrent PCAP Inspection
+Analyze a PCAP file with the default sequential engine:
+```powershell
+java -jar target/packet-analyzer.jar ..\test_dpi.pcap
 ```
 
-Limit analysis to the first 50 packets:
-```bash
-java -jar target/packet-analyzer.jar ../test_dpi.pcap 50
+Run with the concurrent engine (4 workers, bounded queue capacity 256) and inspect up to 50 packets:
+```powershell
+java -jar target/packet-analyzer.jar ..\test_dpi.pcap --engine concurrent --workers 4 --queue-capacity 256 --limit 50
 ```
 
 ### 2. Rule Enforcement & Filtered PCAP Export
-Block traffic by Application, Wildcard Domain, IP, or Port and write permitted traffic to an output PCAP:
-```bash
-# Block an application and wildcard domain with verbose per-packet logging
-java -jar target/packet-analyzer.jar ../test_dpi.pcap filtered.pcap --block-app YouTube --block-domain "*.tiktok.com" --verbose
+Block traffic by Application, Wildcard Domain, IP, Port, or rules file and export forwarded packets to an output PCAP:
+```powershell
+# Block an application and wildcard domain in concurrent mode with verbose block logging
+java -jar target/packet-analyzer.jar ..\test_dpi.pcap filtered.pcap --engine concurrent --workers 4 --block-app YouTube --block-domain "*.tiktok.com" --verbose
 
-# Block traffic from a specific source IPv4 address
-java -jar target/packet-analyzer.jar ../test_dpi.pcap filtered.pcap --block-ip 192.168.1.50
+# Block traffic from a specific source IPv4 address (sequential default)
+java -jar target/packet-analyzer.jar ..\test_dpi.pcap filtered.pcap --block-ip 192.168.1.50
 
-# Block a specific destination TCP/UDP port
-java -jar target/packet-analyzer.jar ../test_dpi.pcap filtered.pcap --block-port 445
+# Load rules from file and block a destination TCP/UDP port
+java -jar target/packet-analyzer.jar ..\test_dpi.pcap filtered.pcap --rules rules.txt --block-port 445
 ```
 
-### 3. Web Dashboard & Embedded REST API
-Process a capture file and launch the built-in HTTP server and analytics dashboard:
-```bash
-java -jar target/packet-analyzer.jar ../test_dpi.pcap --server 8080
+### 3. Embedded REST API, Web Dashboard & Prometheus Metrics
+Process a capture file and then start the embedded JDK `HttpServer`:
+```powershell
+java -jar target/packet-analyzer.jar ..\test_dpi.pcap --engine concurrent --workers 2 --server 8080
 ```
-- **Web Dashboard:** [http://localhost:8080/](http://localhost:8080/)
-- **Metrics API:** [http://localhost:8080/api/stats](http://localhost:8080/api/stats)
-- **Flows API:** [http://localhost:8080/api/flows](http://localhost:8080/api/flows)
+
+Because this application executes offline batch processing, PCAP inspection **completes before** the HTTP server binds and starts serving requests (`Press Ctrl+C` or `SIGTERM` triggers clean shutdown).
+
+| Endpoint | Format | What It Exposes |
+|---|---|---|
+| `GET /` | HTML/CSS/JS | Static web dashboard bundled inside `/dashboard/*`. |
+| `GET /health` | `application/json` | Process readiness (`status: "UP"`, `mode: "offline-pcap-api"`, bound `port`, `uptimeSeconds`, completed `processedPackets`, `activeFlows`). |
+| `GET /metrics` | `text/plain; version=0.0.4; charset=utf-8` | Prometheus text exposition (zero Prometheus client SDK dependencies). Combines completed-run DPI metrics (`dpi_packets_*`, `dpi_bytes_*`, `dpi_protocol_packets_total`, `dpi_active_flows`, bounded `dpi_app_flows{app="..."}`) with live runtime JVM metrics (`jvm_memory_heap_*`, `jvm_gc_*`, `process_uptime_seconds`). |
+| `GET /api/stats` | `application/json` | Aggregated packet/byte counters, application distribution, and domain distribution from the completed run. |
+| `GET /api/flows` | `application/json` | Array of tracked `ConnectionSnapshot` records retained in the flow table (5-tuple, protocol, app, SNI/host, counters, state, action). |
 
 ### 4. Reproducible Benchmark Execution
-Execute the automated M2 performance benchmarking suite comparing sequential and multi-worker configurations:
-```bash
+Execute the automated M2 benchmarking suite comparing sequential and multi-worker configurations:
+```powershell
 # Standard benchmark (100k packets, 3 warmup, 7 measurement rounds across 1, 2, 4, 8 workers)
 java -jar target/packet-analyzer.jar --benchmark --packets 100000 --warmup 3 --iterations 7
 
 # Benchmark in-memory with JSON export
 java -jar target/packet-analyzer.jar --benchmark --packets 100000 --mode IN_MEMORY --json-out benchmark_results.json
 
-# Benchmark with full latency, memory telemetry, and network diagnostics
+# Benchmark with full latency, memory telemetry, and diagnostics
 java -jar target/packet-analyzer.jar --benchmark --packets 100000 --workers 1,2,4,8 --track-latency --track-memory --track-diagnostics
 ```
 
 ---
 
-## Testing & Verification
+## Docker Usage
 
-The project test suite comprises **236 executed test cases across 35 test suites** (with 0 failures and 0 errors reported by Maven Surefire), verifying functional correctness, concurrency guarantees, and diagnostic boundaries.
+The repository root [`Dockerfile`](Dockerfile) builds a two-stage container image:
+- **Builder stage (`maven:3.9.9-eclipse-temurin-17`):** Resolves dependencies, copies `java/src` and `test_dpi.pcap`, runs `mvn -f java/pom.xml -B clean package` (executing the Maven test suite), and creates the shaded JAR.
+- **Runtime stage (`eclipse-temurin:17-jre-jammy`):** Copies only `/app/packet-analyzer.jar` (excluding Maven, sources, and `test_dpi.pcap`), runs as dedicated non-root user `analyzer` with `WORKDIR /data`, exposes port `8080`, and sets `ENTRYPOINT ["java", "-jar", "/app/packet-analyzer.jar"]` with `CMD ["--help"]`.
 
+Build the image from the repository root:
 ```powershell
-# Run the complete test suite
-.\mvnw.cmd clean test
-
-# Run concurrency and backpressure isolation tests
-.\mvnw.cmd test -Dtest=NetworkDiagnosticsTest,ConcurrentDpiEngineTest,BoundedQueueTest
-
-# Run end-to-end PCAP parsing and rule tests
-.\mvnw.cmd test -Dtest=DpiEngineEndToEndTest,RuleManagerTest,PacketParserTest
+docker build -t packet-analyzer:local .
 ```
 
-### Key Verification Areas:
+Default CLI help:
+```powershell
+docker run --rm packet-analyzer:local
+```
+
+Sequential and concurrent PCAP processing with bind-mounted `/data` (Windows PowerShell):
+```powershell
+# Sequential run writing output PCAP to mounted directory
+docker run --rm -v "${PWD}:/data" packet-analyzer:local /data/test_dpi.pcap /data/seq_output.pcap --block-app YouTube
+
+# Concurrent run (4 workers) writing output PCAP to mounted directory
+docker run --rm -v "${PWD}:/data" packet-analyzer:local /data/test_dpi.pcap /data/conc_output.pcap --engine concurrent --workers 4 --block-app YouTube
+```
+
+Start the API server in a container with host port mapping (`8080`) and read-only PCAP mount:
+```powershell
+docker run -d --name dpi-api -p 8080:8080 -v "${PWD}:/data:ro" packet-analyzer:local /data/test_dpi.pcap --engine concurrent --workers 2 --block-app YouTube --server 8080
+curl.exe http://localhost:8080/health
+curl.exe http://localhost:8080/metrics
+curl.exe http://localhost:8080/api/stats
+docker rm -f dpi-api
+```
+
+**Container Notes:**
+- **Linux host permissions:** Because the container runs as non-root user `analyzer`, writing output PCAPs into a bind-mounted host directory requires write permission on that host directory or passing `--user "$(id -u):$(id -g)"`.
+- **Windows Git Bash:** Prefix `docker run` commands with `MSYS_NO_PATHCONV=1` so Git Bash does not rewrite `/data/...` paths.
+
+---
+
+## Logging, Testing & CI/CD
+
+### Operational Logging
+Logging uses SLF4J API + SLF4J Simple configured via [`java/src/main/resources/simplelogger.properties`](java/src/main/resources/simplelogger.properties). Operational lifecycle logs, engine selection notices, error stack traces, and concurrent `--verbose` `[BLOCKED]` events are formatted with timestamps, thread names, and bracketed levels on **`stderr`**, keeping **`stdout`** clean for `--help`, statistics tables, and classification reports.
+
+### Running Tests
+The Maven suite executes **256 test cases across 38 test classes** (verified via `clean test package` with 0 failures, 0 errors, and 0 skipped tests):
+
+```powershell
+cd java
+
+# Run the complete test suite and package the shaded JAR
+.\mvnw.cmd clean test package
+
+# Run API health, Prometheus metrics, and CLI tests
+.\mvnw.cmd test "-Dtest=ApiServerTest,AppCliTest,LoggingConfigurationTest"
+
+# Run concurrency and backpressure isolation tests
+.\mvnw.cmd test "-Dtest=NetworkDiagnosticsTest,ConcurrentDpiEngineTest,BoundedQueueTest"
+
+# Run end-to-end PCAP parsing and rule tests
+.\mvnw.cmd test "-Dtest=DpiEngineEndToEndTest,RuleManagerTest,PacketParserTest"
+```
+
+### Key Verification Areas
 - **Packet Dissection (`PacketParserTest`, `NetworkUtilsTest`):** Layer-2/3/4 decoding, flag extraction, truncated packet rejection, and MAC formatting.
 - **Stateful Flow Tracking (`FiveTupleTest`, `ConnectionTrackerTest`, `CanonicalFlowKeyTest`):** Bidirectional symmetry, immutable hash stability, and timeout-based eviction.
 - **Deep Packet Inspection (`PayloadExtractorsTest`, `ProtocolAndApplicationTest`):** TLS SNI, HTTP Host, DNS question extraction, and classification mappings.
 - **Backpressure & Concurrency (`NetworkDiagnosticsTest`, `BoundedQueueTest`, `WorkerTest`):** Deterministic queue saturation, semaphore permit tracking, thread-confined context isolation, and packet accounting invariants.
-- **End-to-End Pipeline (`DpiEngineEndToEndTest`):** Real PCAP processing verifying packet counts, drop rates, and binary integrity of generated output PCAPs.
+- **End-to-End Pipeline, CLI & API (`DpiEngineEndToEndTest`, `AppCliTest`, `ApiServerTest`, `LoggingConfigurationTest`):** Real PCAP parity across sequential/concurrent modes, CLI validation, logging properties, `/health`, `/metrics` locale safety, `/api/stats`, and `/api/flows`.
+
+### CI/CD Pipeline
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs automatically on `push` and `pull_request` targeting `main` with `permissions: contents: read`:
+1. **`build` (`Build & Test`):** Sets up Temurin JDK 17 with Maven dependency caching, runs `./mvnw -B clean verify`, and executes a smoke test of the packaged shaded JAR against `test_dpi.pcap`.
+2. **`docker` (`Docker Build & Runtime`, `needs: build`):** Builds `packet-analyzer:ci` from `Dockerfile`, verifies `--help`, and runs a concurrent smoke test against read-only mounted `test_dpi.pcap`.
+
+---
+
+## Repository Structure
+
+```text
+.
+├── .github/workflows/ci.yml     # Two-job CI workflow (Maven verify + Docker smoke tests)
+├── .dockerignore                # Excludes build/benchmark artifacts; preserves test_dpi.pcap for tests
+├── Dockerfile                   # Multi-stage Maven build -> non-root Java 17 JRE runtime
+├── README.md                    # Primary project and operational documentation
+├── test_dpi.pcap                # Sample capture fixture used by CLI and integration tests
+├── docs/                        # Historical C++ reference and early Java migration notes
+└── java/
+    ├── pom.xml                  # Maven build configuration (Java 17, JUnit 5, Maven Shade Plugin)
+    ├── mvnw / mvnw.cmd          # Maven 3.9.9 wrapper scripts
+    └── src/
+        ├── main/java/packetanalyzer/
+        │   ├── App.java         # CLI entry point & argument parser
+        │   ├── api/             # Embedded HttpServer, REST endpoints, /health, /metrics
+        │   ├── benchmark/       # BenchmarkSuite, MemoryProfiler, DpiMemorySampler, LatencyHistogram
+        │   ├── concurrent/      # ConcurrentDpiEngine, Workers, BoundedQueue, PacketResequencer
+        │   ├── dpi/             # DpiEngine, DpiProcessor, extractors, ConnectionTracker
+        │   ├── model/           # Immutable packets, headers, FiveTuple, AppType
+        │   ├── parser/          # PacketParser (Ethernet II -> IPv4 -> TCP/UDP)
+        │   ├── pcap/            # Pure-Java DefaultPcapReader & PcapWriter
+        │   ├── routing/         # WorkerRouter flow-affinity hashing
+        │   ├── rules/           # RuleManager (IP, port, app, domain filtering)
+        │   └── stats/           # DpiStatistics & DpiStatsService
+        ├── main/resources/      # simplelogger.properties & static web dashboard assets
+        └── test/java/           # 38 JUnit 5 / AssertJ test suites (256 tests)
+```
 
 ---
 
 ## Current Scope & Limitations
 
-- **Dispatcher Ingestion Ceiling:** Ingestion and Layer-2/3/4 dissection are performed sequentially on the dispatcher thread. For lightweight packet workloads, dispatcher throughput caps overall processing speed.
-- **Resequencer Synchronization Overhead:** `PacketResequencer` currently utilizes a `ConcurrentHashMap` wrapped by an exclusive `ReentrantLock`. Under high worker concurrency, worker threads experience lock contention when depositing completions.
-- **Resequencer Allocation Overhead:** Sequence number tracking creates short-lived boxed `Long` keys and map nodes.
-- **Cleartext Metadata Scope:** DPI inspection targets cleartext protocol handshakes (TLS SNI, HTTP Host, DNS). Encrypted transport payloads are **not** decrypted.
-- **Capture File Scope:** The engine is designed for offline and replayed PCAP capture files; it does not support real-time network interface (NIC) capture or kernel-bypass drivers (e.g. DPDK/AF_PACKET).
+- **Offline PCAP Processing Only:** Processes offline PCAP capture files via pure Java I/O (`DefaultPcapReader`). Live NIC packet capture and kernel-bypass drivers (e.g. DPDK/AF_PACKET) are not implemented.
+- **IPv4-Only L3 Dissection:** `PacketParser` decodes Ethernet II and IPv4 (`0x0800`). IPv6 (`0x86DD`) and non-IP/non-TCP/UDP frames pass through without flow tracking or L4/L7 inspection.
+- **Cleartext Metadata Only / No QUIC Pipeline Inspection:** DPI targets cleartext TLS Client Hello SNI, HTTP `Host`, and DNS queries; encrypted payloads are not decrypted. `QuicSniExtractor` exists as an unreferenced helper class and is not wired into the DPI pipeline.
+- **Post-Batch API & Metrics Semantics:** The embedded HTTP server starts only after offline PCAP processing completes. Exposed `dpi_*` metrics and `/api/stats` / `/api/flows` payloads reflect completed batch results rather than live streaming packet-pipeline telemetry. Corrupt L2 frames count toward `totalPackets` and `totalBytes` without incrementing forwarded or dropped counters.
+- **Dispatcher Ingestion Ceiling & Resequencer Overhead:** Ingestion and Layer-2/3/4 dissection execute sequentially on the dispatcher thread, and `PacketResequencer` currently uses a `ReentrantLock`-guarded map with boxed `Long` sequence keys.
+- **Startup-Static Plain-Text Logging:** Operational logs use `slf4j-simple` plain text configured at JVM startup via `simplelogger.properties` rather than dynamic runtime log-level reloads or JSON log encoding.
 
 ---
 
 ## Project Roadmap
 
-```
-Milestone 1: Concurrent DPI Engine              [COMPLETED]
+```text
+Milestone 1: Concurrent DPI Engine               [COMPLETED]
 ├── Worker pool with thread-confined contexts
 ├── Deterministic flow-affinity routing
 ├── Bounded queues with saturation tracking
@@ -362,10 +480,10 @@ Milestone 2: Performance and Diagnostics         [COMPLETED]
 ├── Packet conservation diagnostic invariants
 └── JFR-guided hot-path micro-optimizations (A & B)
 
-Milestone 3: Operational Engineering            [PLANNED]
-├── Docker containerization and Linux environment verification
-├── Structured logging implementation (JSON log format)
-├── Application health checks and readiness probes
-├── Runtime metrics export (evaluating Prometheus integration where justified)
-└── CI/CD pipeline automation enhancements
+Milestone 3: Operational Engineering             [COMPLETED]
+├── Unified CLI exposure for sequential and concurrent engines
+├── SLF4J Simple operational logging configuration (simplelogger.properties)
+├── Embedded GET /health and zero-dependency Prometheus 0.0.4 GET /metrics endpoints
+├── Multi-stage non-root Docker image (Dockerfile & .dockerignore)
+└── GitHub Actions CI/CD build, JAR smoke test, and Docker verification
 ```
