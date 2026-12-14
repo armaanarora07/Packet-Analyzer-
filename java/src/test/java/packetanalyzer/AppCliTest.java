@@ -223,4 +223,21 @@ class AppCliTest {
             System.setErr(origErr);
         }
     }
+
+    @Test
+    void testNormalCliExecutionDoesNotStartApiServer() {
+        File sample = findSamplePcap();
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        PrintStream origOut = System.out;
+        try {
+            System.setOut(new PrintStream(outBuf));
+            int exitCode = App.run(new String[]{sample.getAbsolutePath()}, false);
+            assertThat(exitCode).isEqualTo(0);
+            String stdout = outBuf.toString();
+            assertThat(stdout).contains("DPI ENGINE STATISTICS");
+            assertThat(stdout).doesNotContain("DPI REST API & Web Dashboard Active");
+        } finally {
+            System.setOut(origOut);
+        }
+    }
 }
