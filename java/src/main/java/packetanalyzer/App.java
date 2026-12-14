@@ -1,5 +1,7 @@
 package packetanalyzer;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import packetanalyzer.api.ApiServer;
 import packetanalyzer.concurrent.ConcurrentDpiEngine;
 import packetanalyzer.concurrent.EngineConfig;
@@ -32,6 +34,8 @@ import java.util.function.Consumer;
  * </pre>
  */
 public class App {
+
+    private static final Logger logger = LoggerFactory.getLogger(App.class);
 
     public enum EngineMode {
         SEQUENTIAL,
@@ -119,6 +123,14 @@ public class App {
         }
 
         printBanner();
+        logger.info(
+            "Starting Packet Analyzer: engine={}, input={}, output={}, packetLimit={}, server={}",
+            options.engineMode(),
+            options.inputFile(),
+            options.outputFile() != null ? options.outputFile() : "none",
+            options.packetLimit(),
+            options.startServer() ? options.serverPort() : "disabled"
+        );
         System.out.println("Input PCAP:  " + options.inputFile());
         if (options.outputFile() != null) {
             System.out.println("Output PCAP: " + options.outputFile());
@@ -152,13 +164,14 @@ public class App {
                     ? result -> {
                         if (result.isDropped()) {
                             var parsed = result.job().parsedPacket();
-                            System.out.println(String.format(
-                                "[BLOCKED] Packet #%d: %s -> %s Reason: %s",
+                            logger.info(
+                                "[BLOCKED] worker={} seq={} {} -> {} Reason: {}",
+                                Thread.currentThread().getName(),
                                 result.sequenceNumber() + 1,
                                 parsed.getSrcIp(),
                                 parsed.getDestIp(),
                                 result.blockReason()
-                            ));
+                            );
                         }
                     }
                     : null;
@@ -185,6 +198,7 @@ public class App {
             }
 
             long elapsed = System.currentTimeMillis() - startTime;
+            logger.info("Packet Analyzer finished processing in {} ms (engine={})", elapsed, options.engineMode());
             System.out.println(statsService.generateSummaryReport());
             System.out.println(statsService.generateClassificationReport());
             System.out.println(String.format("Processing completed in %d ms.", elapsed));
@@ -214,10 +228,12 @@ public class App {
 
             return 0;
         } catch (InterruptedException e) {
+            logger.warn("Execution interrupted; shutting down", e);
             System.out.println("\nServer shutdown requested. Exiting.");
             Thread.currentThread().interrupt();
             return 0;
         } catch (Exception e) {
+            logger.error("Fatal error processing PCAP '{}' in {} mode: {}", options.inputFile(), options.engineMode(), e.getMessage(), e);
             System.err.println("Fatal error processing PCAP: " + e.getMessage());
             return 1;
         }

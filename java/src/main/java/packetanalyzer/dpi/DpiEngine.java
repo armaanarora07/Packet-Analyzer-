@@ -104,9 +104,17 @@ public class DpiEngine {
     public boolean processFile(String inputPath, String outputPath) throws IOException {
         File inputFile = new File(inputPath);
         if (!inputFile.exists()) {
+            logger.warn("Input PCAP file does not exist: {}", inputPath);
             System.err.println("Error: Input PCAP file does not exist: " + inputPath);
             return false;
         }
+
+        logger.info(
+            "Starting sequential DPI processing: input={}, output={}, packetLimit={}",
+            inputPath,
+            outputPath != null && !outputPath.trim().isEmpty() ? outputPath : "none",
+            packetLimit
+        );
 
         try (PcapReader reader = new DefaultPcapReader()) {
             reader.open(inputFile);
@@ -125,8 +133,17 @@ public class DpiEngine {
                 if (writer != null) {
                     writer.close();
                 }
+                logger.debug("Sequential PCAP reader/writer resources closed for {}", inputPath);
             }
         }
+
+        logger.info(
+            "Completed sequential DPI processing: totalPackets={}, forwarded={}, dropped={}, activeFlows={}",
+            statistics.getTotalPackets(),
+            statistics.getForwardedPackets(),
+            statistics.getDroppedPackets(),
+            statistics.getActiveConnections()
+        );
 
         return true;
     }

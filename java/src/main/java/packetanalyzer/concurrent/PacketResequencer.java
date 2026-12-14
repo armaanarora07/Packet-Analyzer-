@@ -174,6 +174,10 @@ public class PacketResequencer {
             this.totalExpectedPackets = totalPackets;
             this.closed.set(true);
             readyCondition.signalAll();
+            logger.debug(
+                "PacketResequencer closed: totalExpectedPackets={}, nextExpectedSequence={}, buffered={}",
+                totalPackets, nextExpectedSequence, buffer.size()
+            );
         } finally {
             lock.unlock();
         }
@@ -188,13 +192,21 @@ public class PacketResequencer {
     public void abort(Throwable cause) {
         lock.lock();
         try {
+            if (closed.get() && totalExpectedPackets >= 0 && nextExpectedSequence >= totalExpectedPackets && buffer.isEmpty()) {
+                return;
+            }
             this.failure = cause;
             this.aborted.set(true);
+            int cleared = buffer.size();
             for (PacketCompletion completion : buffer.values()) {
                 completion.releasePermit();
             }
             buffer.clear();
             readyCondition.signalAll();
+            logger.warn(
+                "PacketResequencer aborted at nextExpectedSequence={} (cleared {} buffered): {}",
+                nextExpectedSequence, cleared, cause != null ? cause.getMessage() : "none"
+            );
         } finally {
             lock.unlock();
         }

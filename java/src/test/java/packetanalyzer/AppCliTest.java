@@ -175,4 +175,52 @@ class AppCliTest {
         }
         assertThat(count).isGreaterThan(0).isLessThan(77);
     }
+
+    @Test
+    void testConcurrentVerboseAndCorruptPcapErrorHandling(@TempDir Path tempDir) throws Exception {
+        File sample = findSamplePcap();
+        File concOut = tempDir.resolve("conc_verbose.pcap").toFile();
+
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        PrintStream origOut = System.out;
+        try {
+            System.setOut(new PrintStream(outBuf));
+            int concExit = App.run(new String[]{
+                sample.getAbsolutePath(),
+                concOut.getAbsolutePath(),
+                "--engine", "concurrent",
+                "--workers", "2",
+                "--block-app", "YouTube",
+                "--verbose"
+            }, false);
+
+            assertThat(concExit).isEqualTo(0);
+            assertThat(concOut).exists();
+            String stdout = outBuf.toString();
+            assertThat(stdout).contains("DPI ENGINE STATISTICS");
+            assertThat(stdout).contains("APPLICATION CLASSIFICATION REPORT");
+        } finally {
+            System.setOut(origOut);
+        }
+
+        // Corrupted PCAP file (invalid magic number) should fail cleanly with exit code 1
+        File invalidPcap = tempDir.resolve("bad_magic.pcap").toFile();
+        Files.write(invalidPcap.toPath(), new byte[]{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+            0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18});
+
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        PrintStream origErr = System.err;
+        try {
+            System.setErr(new PrintStream(errBuf));
+            int badExit = App.run(new String[]{
+                invalidPcap.getAbsolutePath(),
+                "--engine", "concurrent",
+                "--workers", "2"
+            }, false);
+            assertThat(badExit).isEqualTo(1);
+            assertThat(errBuf.toString()).contains("Fatal error processing PCAP");
+        } finally {
+            System.setErr(origErr);
+        }
+    }
 }

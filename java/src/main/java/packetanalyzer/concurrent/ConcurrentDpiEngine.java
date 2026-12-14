@@ -78,6 +78,7 @@ public class ConcurrentDpiEngine implements AutoCloseable {
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean stopped = new AtomicBoolean(false);
     private final AtomicBoolean permitsReclaimed = new AtomicBoolean(false);
+    private volatile boolean completedNormally = false;
     private final AtomicReference<Throwable> writerFailure = new AtomicReference<>(null);
     private final AtomicReference<Throwable> drainerFailure = new AtomicReference<>(null);
     private final AtomicReference<Thread> activeIngestionThread = new AtomicReference<>(null);
@@ -185,6 +186,15 @@ public class ConcurrentDpiEngine implements AutoCloseable {
         long startNanos = System.nanoTime();
         this.resequencer = new PacketResequencer();
 
+        logger.info(
+            "Starting concurrent DPI processing: workers={}, queueCapacity={}, maxInFlight={}, output={}, packetLimit={}",
+            config.workerCount(),
+            config.queueCapacity(),
+            config.maxInFlightPackets(),
+            effectiveOutputPath != null && !effectiveOutputPath.trim().isEmpty() ? effectiveOutputPath : "none",
+            config.packetLimit()
+        );
+
         if (config.trackMemory()) {
             this.memorySampler = new packetanalyzer.benchmark.DpiMemorySampler(config.memorySampleIntervalMs());
             this.memorySampler.start();
@@ -254,6 +264,11 @@ public class ConcurrentDpiEngine implements AutoCloseable {
             workerThreads.add(thread);
             thread.start();
         }
+        logger.debug(
+            "Initialized {} DPI worker threads and {} sink",
+            workers.size(),
+            orderedPcapWriter != null ? "ordered-pcap-writer" : "in-memory-drainer"
+        );
 
         long totalInput = 0;
         long routed = 0;
@@ -389,6 +404,7 @@ public class ConcurrentDpiEngine implements AutoCloseable {
             }
         } catch (Throwable t) {
             aborted = true;
+            logger.warn("Aborting concurrent DPI pipeline due to {}: {}", t.getClass().getSimpleName(), t.getMessage());
             dispatcher.close();
             resequencer.abort(t);
             if (orderedPcapWriter != null) {
@@ -462,6 +478,16 @@ public class ConcurrentDpiEngine implements AutoCloseable {
         for (Worker worker : workers) {
             processedCount += worker.getProcessedCount();
         }
+
+        logger.info(
+            "Completed concurrent DPI processing in {} ms: totalInput={}, routed={}, processed={}, forwarded={}, dropped={}",
+            elapsedMillis,
+            totalInput,
+            routed,
+            processedCount,
+            aggregated.getForwardedPackets(),
+            droppedPacketsCount(aggregated)
+        );
 
         List<PacketJob> unprocessedJobs = new ArrayList<>();
         for (Worker worker : workers) {
@@ -692,6 +718,7 @@ public class ConcurrentDpiEngine implements AutoCloseable {
             );
         }
 
+        completedNormally = true;
         return new EngineResult(
             totalInput,
             routed,
@@ -876,7 +903,9 @@ public class ConcurrentDpiEngine implements AutoCloseable {
     }
 
     public void stop() {
-        stopped.set(true);
+        if (stopped.compareAndSet(false, true)) {
+            logger.info("Stopping ConcurrentDpiEngine gracefully");
+        }
         dispatcher.close();
         if (resequencer != null) {
             resequencer.abort(new InterruptedException("Engine stopped"));
@@ -894,7 +923,9 @@ public class ConcurrentDpiEngine implements AutoCloseable {
     }
 
     public void stopNow() {
-        stopped.set(true);
+        if (stopped.compareAndSet(false, true)) {
+            logger.info("Stopping ConcurrentDpiEngine immediately");
+        }
         dispatcher.close();
         if (resequencer != null) {
             resequencer.abort(new InterruptedException("Engine stopped immediately"));
@@ -916,7 +947,11 @@ public class ConcurrentDpiEngine implements AutoCloseable {
 
     @Override
     public void close() throws Exception {
-        stop();
+        if (!completedNormally && started.get()) {
+            stop();
+        } else {
+            dispatcher.close();
+        }
         joinWorkers();
         if (drainerThread != null) {
             drainerThread.join();
@@ -925,6 +960,7 @@ public class ConcurrentDpiEngine implements AutoCloseable {
             orderedPcapWriter.close();
         }
         reclaimUnprocessedWorkPermits();
+        logger.debug("ConcurrentDpiEngine resources closed (availablePermits={})", inFlightSemaphore.availablePermits());
     }
 
     /**
